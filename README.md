@@ -21,10 +21,6 @@
   <a href="https://github.com/SINGH-RAJVEER/winiri/releases/latest"><img alt="Download winiri for Windows (x64 and ARM64)" src="https://img.shields.io/badge/Download-Windows%20x64%20%7C%20ARM64-2ea44f?style=for-the-badge&logo=windows11&logoColor=white"></a>
 </p>
 
-<p align="center">
-  <a href="docs/assets/demo.mp4">Watch the feature demo</a>.
-</p>
-
 ## Status
 
 Download prebuilt binaries for x86_64 and ARM64 Windows from the [latest release](https://github.com/SINGH-RAJVEER/winiri/releases/latest). The measurements below come from one x64 laptop, and multi-monitor, mixed-DPI and ARM64 testing on real hardware are still in progress.
