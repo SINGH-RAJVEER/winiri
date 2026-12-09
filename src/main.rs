@@ -259,6 +259,35 @@ async fn run(args: Args) -> Result<()> {
             error!("Use `winiri-ctl quit` to stop it, or kill the process first.");
             std::process::exit(2);
         }
+
+        // The pipe only exists once the IPC server starts, long after crash recovery and
+        // the first tiling pass have changed the desktop. Two launches in quick succession
+        // would both pass the check above and both act on the same windows. A session-local
+        // mutex named after the pipe closes that window: it is taken here, before anything
+        // touches the desktop, and held (leaked) for the life of the process.
+        use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
+        use windows::Win32::System::Threading::CreateMutexW;
+        let mutex_name: Vec<u16> = std::ffi::OsStr::new(&format!(
+            r"Local\winiri-instance-{}",
+            pipe_path.replace('\\', "_")
+        ))
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+        // SAFETY: `mutex_name` is a NUL-terminated UTF-16 buffer that outlives the call.
+        let mutex = unsafe { CreateMutexW(None, true, windows::core::PCWSTR(mutex_name.as_ptr())) };
+        // SAFETY: GetLastError reads this thread's last-error value and takes no pointers.
+        let already = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
+        match mutex {
+            // The handle is never closed: the OS releases the mutex when the process exits.
+            Ok(_) if !already => {}
+            Ok(_) => {
+                error!("Another winiri instance is already starting or running.");
+                error!("Use `winiri-ctl quit` to stop it, or kill the process first.");
+                std::process::exit(2);
+            }
+            Err(e) => warn!("Could not create the single-instance mutex: {}", e),
+        }
     }
 
     // Crash safety: windows on inactive workspaces are hidden, and a hidden
