@@ -621,6 +621,8 @@ pub struct LayoutConfigPartial {
     /// `fullscreen-backdrop-color`: the colour behind a fullscreen window.
     pub fullscreen_backdrop_color: Option<String>,
     pub strip_frame: Option<bool>,
+    /// `hide-caption-buttons`: per-output/workspace override.
+    pub hide_caption_buttons: Option<bool>,
     pub border_color_urgent: Option<String>,
     pub border_radius: Option<u32>,
     pub border_padding: Option<u32>,
@@ -752,6 +754,9 @@ impl LayoutConfigPartial {
         }
         if let Some(v) = self.strip_frame {
             out.strip_frame = v;
+        }
+        if let Some(v) = self.hide_caption_buttons {
+            out.hide_caption_buttons = v;
         }
         if let Some(ref v) = self.border_color_urgent {
             out.border_color_urgent = v.clone();
@@ -886,6 +891,10 @@ pub struct LayoutConfig {
     /// Default false — some apps render their content area black after style changes
     /// until they receive a paint message. Off by default for compatibility.
     pub strip_frame: bool,
+    /// Take the minimize, maximize and close buttons (and the system menu) off the native
+    /// title bar of tiled windows, keeping the title bar itself.  On by default; apps that
+    /// draw their own title bar are unaffected.
+    pub hide_caption_buttons: bool,
 
     // ---- nested-block fields surfaced as flat config fields ----
     /// Border colour used when a window is in the "urgent" state (e.g. flashing).
@@ -979,6 +988,7 @@ impl LayoutConfig {
             default_column_display: "normal".to_string(),
             max_visible_columns: 3,
             strip_frame: false,
+            hide_caption_buttons: true,
             border_color_urgent: "#cc3344".to_string(),
             border_radius: 0,
             border_padding: 0,

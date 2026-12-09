@@ -153,6 +153,7 @@ const GROUPS: &[(usize, &str, &[&str])] = &[
     (1, "Border", &["border_width", "border_color_focused"]),
     (1, "Focus ring", &["focus_ring_width", "focus_ring_color"]),
     (1, "Depth", &["depth_enabled", "depth_lift"]),
+    (1, "Title bars", &["hide_caption_buttons"]),
     (1, "Motion", &["animations_enabled", "animation_slowdown"]),
     (2, "Keyboard", &["mod_key", "show_startup_help"]),
     (

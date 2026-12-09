@@ -5,6 +5,12 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- Tiled windows lose the minimize, maximize and close buttons on their native title bar,
+  since Winiri lays them out and the keyboard closes, floats and maximizes them. It is on by
+  default; switch it off in Settings (Layout → Title bars) or with
+  `layout { hide-caption-buttons false; }`. Floating and minimized windows keep their buttons,
+  every window gets them back when Winiri exits, and apps that draw their own title bar
+  (Chromium, Electron, Windows Terminal, WinUI) are not changed.
 - New windows open the same way however their application was launched. Without a window rule, a
   window opens on the focused monitor, in a new column right after the focused one, wherever the
   application first drew it. Dialogs still float over the window they belong to. Application

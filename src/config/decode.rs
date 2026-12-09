@@ -2456,6 +2456,7 @@ impl Decoder {
                     self.not_applied(child, "no layout path reads it");
                 }
                 "strip-frame" => self.set_flag(child, &mut p.strip_frame),
+                "hide-caption-buttons" => self.set_flag(child, &mut p.hide_caption_buttons),
                 "snap-on-drag" => self.set_flag(child, &mut p.snap_on_drag),
                 "snap-threshold-px" => self.set_u32(child, 4096, &mut p.snap_threshold_px),
                 "smart-borders" | "border-smart" | "smart" => {

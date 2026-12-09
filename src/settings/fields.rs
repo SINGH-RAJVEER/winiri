@@ -108,6 +108,13 @@ pub const FIELDS: &[FieldSpec] = &[
         kind: FieldKind::Text,
     },
     FieldSpec {
+        key: "hide_caption_buttons",
+        label: "Hide title bar buttons",
+        hint: "Minimize, maximize and close on tiled windows; apps that draw their own keep theirs",
+        page: 1,
+        kind: FieldKind::Boolean,
+    },
+    FieldSpec {
         key: "animations_enabled",
         label: "Animate window movement",
         hint: "Switch off to reduce motion",
@@ -313,6 +320,10 @@ pub fn initial_values(c: &Config) -> Values {
         ("focus_ring_color", c.layout.focus_ring_color.clone()),
         ("depth_enabled", c.layout.effects.depth.on.to_string()),
         ("depth_lift", c.layout.effects.depth.lift.to_string()),
+        (
+            "hide_caption_buttons",
+            c.layout.hide_caption_buttons.to_string(),
+        ),
         ("touchpad_gestures", c.input.touchpad_enabled.to_string()),
         (
             "hot_corner",
@@ -494,7 +505,7 @@ pub fn changed_fragment(before: &Values, after: &Values) -> Result<String> {
                     "max-visible-columns {};\n",
                     number(value, 0.0, 32.0, true)?
                 )),
-                "empty_workspace_above_first" | "unified_grid" => {
+                "empty_workspace_above_first" | "unified_grid" | "hide_caption_buttons" => {
                     layout.push_str(&format!("{} {};\n", key.replace('_', "-"), boolean(value)?))
                 }
                 "border_width" => {
@@ -916,6 +927,27 @@ on false;
                 "{key} = {value:?} was accepted"
             );
         }
+    }
+
+    #[test]
+    fn title_bar_buttons_are_hidden_by_default_and_the_switch_turns_that_off() {
+        let source = "layout { gaps { inner 8; } }
+";
+        let decoded = decode_text(source, "fixture.kdl", None);
+        assert!(!decoded.has_errors(), "{:?}", decoded.issues);
+        let before = initial_values(&decoded.config);
+        assert_eq!(before["hide_caption_buttons"], "true");
+        let mut after = before.clone();
+        after.insert("hide_caption_buttons".into(), "false".into());
+        let fragment = changed_fragment(&before, &after).unwrap();
+        assert!(
+            fragment.contains("hide-caption-buttons false;"),
+            "{fragment}"
+        );
+        let result = compose(source, &fragment);
+        assert!(!result.has_errors(), "{:?}", result.issues);
+        assert!(!result.config.layout.hide_caption_buttons);
+        assert_eq!(result.config.layout.inner_gaps, 8.0, "the rest is kept");
     }
 
     #[test]

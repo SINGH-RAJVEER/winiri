@@ -57,6 +57,7 @@ mod workspace_actions;
 mod workspace_actions_tests;
 mod workspace_names;
 // What the overlay layer is asked to draw: the focus ring, the border and the shadow of each tile.
+mod caption_buttons;
 mod decor;
 mod dnd;
 mod float_stack;
@@ -477,6 +478,9 @@ pub struct LayoutConfig {
     /// receive a paint message. With frames intact those apps render correctly
     /// at the cost of slightly inset client area.
     pub strip_frame: bool,
+    /// Take the minimize, maximize and close buttons off the native title bar of tiled
+    /// windows (see `caption_buttons.rs`).
+    pub hide_caption_buttons: bool,
     /// When `true`, re-enable the DWM drop shadow on each tile by extending
     /// the frame into the client area by 1 px along the top edge.  When
     /// `false`, reset all frame margins to 0 (the default — no shadow).  See
@@ -554,6 +558,7 @@ impl Default for LayoutConfig {
             dim_unfocused: 1.0,
             scroll_step: 200,
             strip_frame: false,
+            hide_caption_buttons: true,
             shadow_enable: false,
             smart_borders: false,
             border_color_urgent: "#e53935".to_string(),
@@ -675,6 +680,7 @@ impl LayoutConfig {
         lc.fullscreen_backdrop_color = config.layout.fullscreen_backdrop_color.clone();
         lc.default_column_width = config.layout.default_column_width;
         lc.strip_frame = config.layout.strip_frame;
+        lc.hide_caption_buttons = config.layout.hide_caption_buttons;
         lc.shadow_enable = config.layout.shadow_enable;
         lc.smart_borders = config.layout.smart_borders;
         if !config.layout.border_color_urgent.is_empty() {
@@ -793,6 +799,8 @@ pub struct TilingEngine {
     window_sizing: HashMap<WindowId, SizingMode>,
     saved_styles: HashMap<WindowId, u32>,
     saved_ex_styles: HashMap<WindowId, u32>,
+    /// Tiled windows whose caption buttons winiri took away, with the style bits they had.
+    caption_buttons_hidden: HashMap<WindowId, u32>,
     window_rules: Vec<crate::config::WindowRule>,
     /// Global matcher context until the one startup timeout; not an admission flag.
     startup_rules: startup_rules::StartupRules,
@@ -1017,6 +1025,7 @@ impl TilingEngine {
             window_sizing: HashMap::new(),
             saved_styles: HashMap::new(),
             saved_ex_styles: HashMap::new(),
+            caption_buttons_hidden: HashMap::new(),
             window_rules: Vec::new(),
             startup_rules: startup_rules::StartupRules::new(std::time::Instant::now()),
             rule_flags: rules::RuleFlags::default(),
@@ -2155,6 +2164,7 @@ impl TilingEngine {
         self.window_sizing.remove(&window_id);
         self.saved_styles.remove(&window_id);
         self.saved_ex_styles.remove(&window_id);
+        self.caption_buttons_hidden.remove(&window_id);
         // Drop the applied-state cache entry so if the window is re-added its
         // state is re-applied from scratch.
         self.applied_state.remove(&window_id);
@@ -2505,6 +2515,7 @@ impl TilingEngine {
         // column as wide as the view and comes back with the frame the application gave it;
         // it is fullscreen (or maximized to the edges) again when it is restored.
         self.leave_sizing_states(window_id, true, backend);
+        self.sync_caption_buttons(window_id, false, backend);
 
         if self.floating_windows.contains(&window_id) {
             let Some((output, workspace)) = self.float_location(window_id) else {
@@ -3382,6 +3393,10 @@ impl TilingEngine {
                 None
             };
             let eff_cfg = overview_cfg.as_ref().unwrap_or(&eff_cfg);
+            // A fullscreen tile has no frame at all; its style is fullscreen's to restore.
+            if !self.effective_fullscreen(window_id) {
+                self.sync_caption_buttons(window_id, eff_cfg.hide_caption_buttons, backend);
+            }
 
             // Resolve the focused colour for this tile, including the live
             // Windows accent (cached for 30 s) and its configured fallback.
@@ -5337,6 +5352,8 @@ impl TilingEngine {
         // floating), and its column gets its width back.
         let restored_from = self.restore_to_floating.get(&window_id).copied();
         self.leave_sizing_states(window_id, false, backend);
+        // A float is moved by its own title bar: it gets its buttons back.
+        self.sync_caption_buttons(window_id, false, backend);
         let work = self
             .monitors
             .get(&output)
@@ -8932,6 +8949,9 @@ impl TilingEngine {
                 );
             }
         }
+
+        // The caption buttons back, on top of whatever style was restored above.
+        self.restore_all_caption_buttons();
 
         // Restore original bounds (plain GetWindowRect rectangles, so no
         // shadow-margin compensation).  Windows that no longer exist are skipped.
