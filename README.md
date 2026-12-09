@@ -22,7 +22,7 @@
 </p>
 
 <p align="center">
-  <a href="docs/assets/demo.mp4">Watch the feature demo</a> (recorded before the Winiri rebrand).
+  <a href="docs/assets/demo.mp4">Watch the feature demo</a>.
 </p>
 
 ## Status
