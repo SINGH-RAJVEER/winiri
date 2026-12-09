@@ -5298,14 +5298,15 @@ impl TilingEngine {
     fn fit_rect_into(rect: Rect, work: Rect) -> Rect {
         let w = rect.size.w.min(work.size.w).max(1);
         let h = rect.size.h.min(work.size.h).max(1);
-        let x = rect
-            .loc
-            .x
-            .clamp(work.loc.x, work.loc.x + work.size.w as i32 - w as i32);
-        let y = rect
-            .loc
-            .y
-            .clamp(work.loc.y, work.loc.y + work.size.h as i32 - h as i32);
+        // An empty work area (the backend can report one) still gets a 1px window, which
+        // would put the upper bound below the lower one; `clamp` panics on that.
+        let fit = |pos: i32, start: i32, room: u32, size: u32| {
+            let last = i64::from(start) + i64::from(room) - i64::from(size);
+            let last = last.clamp(i64::from(start), i64::from(i32::MAX)) as i32;
+            pos.clamp(start, last)
+        };
+        let x = fit(rect.loc.x, work.loc.x, work.size.w, w);
+        let y = fit(rect.loc.y, work.loc.y, work.size.h, h);
         Rect::new(x, y, w, h)
     }
 
@@ -8436,7 +8437,7 @@ impl TilingEngine {
                 if let Some(workspace) = monitor.workspace_mut() {
                     if let Some(column) = workspace.columns.get_mut(focus_col) {
                         let current = column.resolved_width(default_col_w);
-                        let new_w = (current + delta_px).max(50) as u32;
+                        let new_w = current.saturating_add(delta_px).max(50) as u32;
                         column.set_width(Some(new_w));
                     }
                 }
@@ -17905,6 +17906,15 @@ mod tests {
             vec![0],
             "the new monitor is as it was: one empty workspace"
         );
+    }
+
+    #[test]
+    fn test_fitting_a_float_into_an_empty_work_area_does_not_panic() {
+        let rect = Rect::new(500, 400, 800, 600);
+        let fit = TilingEngine::fit_rect_into(rect, Rect::new(100, 50, 0, 0));
+        assert_eq!(fit, Rect::new(100, 50, 1, 1));
+        let fit = TilingEngine::fit_rect_into(rect, Rect::new(0, 0, 1920, 1040));
+        assert_eq!(fit, rect, "a float that fits is left alone");
     }
 
     #[test]
