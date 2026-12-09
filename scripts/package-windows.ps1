@@ -11,7 +11,12 @@ param(
     [string]$ShellBin,
     [string]$FixtureRoot,
     [string]$FixtureId,
-    [string]$FixtureLegacyBin
+    [string]$FixtureLegacyBin,
+    # Sign the setup program and its uninstaller with scripts/sign-windows.ps1 (the
+    # certificate comes from its environment variables). The payload executables must
+    # already be signed with the same certificate: the release workflow signs them before
+    # packaging, so the ZIP and the installer carry the same signed bytes.
+    [switch]$Sign
 )
 
 Set-StrictMode -Version Latest
@@ -72,6 +77,20 @@ $files = [ordered]@{
 }
 foreach ($name in @('winiri.exe', 'winiri-ctl.exe', 'winiri-settings.exe', 'winiri-shell.exe')) { Assert-PeMachine $files[$name] $machines[$Target] }
 foreach ($name in @($files.Keys)) { $files[$name] = Require-File $files[$name] }
+$signer = 'unsigned local build'
+$signScript = Join-Path $repo 'scripts\sign-windows.ps1'
+if ($Sign) {
+    $configured = & $signScript -Signer
+    if (-not $configured) { throw '-Sign needs a signing certificate (see scripts/sign-windows.ps1).' }
+    $thumbprint = ([regex]::Match($configured, '\(([0-9A-F]{40})\)$')).Groups[1].Value
+    foreach ($name in @('winiri.exe', 'winiri-ctl.exe', 'winiri-settings.exe', 'winiri-shell.exe')) {
+        $signature = Get-AuthenticodeSignature -LiteralPath $files[$name]
+        if ($null -eq $signature.SignerCertificate -or $signature.SignerCertificate.Thumbprint -ne $thumbprint) {
+            throw "$name is not signed by the signing certificate; sign the payload before packaging."
+        }
+    }
+    $signer = "Authenticode: $configured"
+}
 $Out = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Out)
 New-Item -ItemType Directory -Path $Out -Force | Out-Null
 $arch = if ($Target -eq 'aarch64-pc-windows-msvc') { 'arm64' } else { 'x64' }
@@ -94,13 +113,19 @@ try {
         $inventory += [ordered]@{ name = $name; bytes = (Get-Item -LiteralPath $destination).Length; sha256 = $hash }
         $ini += "$name=$hash"
     }
-    $manifest = [ordered]@{ schema = 1; product = 'Winiri'; version = $Version; build_commit = $BuildCommit; target = $Target; fixture = $fixture; files = $inventory; source = 'https://github.com/SINGH-RAJVEER/winiri'; signing = 'unsigned local build' }
+    $manifest = [ordered]@{ schema = 1; product = 'Winiri'; version = $Version; build_commit = $BuildCommit; target = $Target; fixture = $fixture; files = $inventory; source = 'https://github.com/SINGH-RAJVEER/winiri'; signing = $signer }
     $utf8 = [Text.UTF8Encoding]::new($false)
     [IO.File]::WriteAllText((Join-Path $stage 'package.ini'), (($ini -join "`r`n") + "`r`n"), $utf8)
     [IO.File]::WriteAllText((Join-Path $stage 'package.json'), (($manifest | ConvertTo-Json -Depth 6) + "`n"), $utf8)
     $defines = @('/Qp', ('/DStage=' + $stage), ('/DOutputBase=' + $base), ('/DProductVersion=' + $Version), ('/DPackageArch=' + $arch))
     if ($fixture) {
         $defines += @('/DFixture=1', ('/DFixtureRoot=' + $FixtureRoot), ('/DFixtureId=' + $FixtureId), ('/DFixtureLegacy=' + $FixtureLegacyBin), ('/DLegacyDaemonHash=' + (Hash (Join-Path $FixtureLegacyBin 'winiri.exe'))), ('/DLegacyCtlHash=' + (Hash (Join-Path $FixtureLegacyBin 'winiri-ctl.exe'))))
+    }
+    if ($Sign) {
+        # Inno Setup runs this for the setup program and the uninstaller; $q is a quote and
+        # $f the quoted file name. The certificate stays in this process's environment.
+        $powershell = (Get-Process -Id $PID).Path
+        $defines += @('/DSigned=1', ('/Swiniri=$q' + $powershell + '$q -NoProfile -ExecutionPolicy Bypass -File $q' + $signScript + '$q $f'))
     }
     $compilerArgs = @($defines + (Join-Path $repo 'packaging\windows\winiri.iss') | ForEach-Object { '"' + $_ + '"' })
     $stdout = Join-Path $stage 'compiler.stdout'
@@ -113,6 +138,10 @@ try {
     if ($process.ExitCode -ne 0) { throw ("Inno Setup compilation failed:`n" + $compilerLog) }
     $setup = Join-Path $Out ($base + '.exe')
     Move-Item -LiteralPath (Join-Path $stage ($base + '.exe')) -Destination $setup -Force
+    if ($Sign) {
+        $signature = Get-AuthenticodeSignature -LiteralPath $setup
+        if ($null -eq $signature.SignerCertificate -or $signature.SignerCertificate.Thumbprint -ne $thumbprint) { throw 'The setup program was not signed.' }
+    }
     $manifestPath = Join-Path $Out ($base + '.manifest.json')
     Copy-Item -LiteralPath (Join-Path $stage 'package.json') -Destination $manifestPath -Force
     [IO.File]::WriteAllText(($setup + '.sha256'), ((Hash $setup) + '  ' + [IO.Path]::GetFileName($setup) + "`n"), $utf8)

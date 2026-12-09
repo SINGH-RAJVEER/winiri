@@ -12,6 +12,11 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   running as administrator. Default builds are unchanged. Task Manager is no longer
   excluded from tiling, Winiri Settings starts Winiri through the shell, and the log
   says at startup whether Winiri can manage administrator windows.
+- Release builds can be code-signed ([#3](https://github.com/SINGH-RAJVEER/winiri/issues/3)).
+  With a signing certificate in the repository secrets, the release workflow signs
+  `winiri.exe`, `winiri-ctl.exe`, `winiri-settings.exe`, `winiri-shell.exe`, the installer
+  and its uninstaller, and the installer manifest names the signer. Without one, releases
+  stay unsigned and the run says so.
 - Tiled windows lose the minimize, maximize and close buttons on their native title bar,
   since Winiri lays them out and the keyboard closes, floats and maximizes them. It is on by
   default; switch it off in Settings (Layout → Title bars) or with

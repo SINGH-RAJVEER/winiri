@@ -80,6 +80,9 @@ jobs:
           ./scripts/ci/test-live-summary.ps1
           ./scripts/ci/test-session-probe.ps1
 
+      - name: Test release signing script (throwaway certificate)
+        run: ./scripts/ci/test-sign-windows.ps1
+
       - name: Native tests
         run: cargo test --release -j 2 --locked
 
