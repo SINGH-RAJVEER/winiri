@@ -483,7 +483,7 @@ turns it off or Winiri quits.
 ```kdl
 shell {
     on                          // off (or no shell block) leaves the bar off
-    replace-taskbar             // hide the Windows taskbar while the bar runs
+    // replace-taskbar false    // keep the Windows taskbar visible
     bar {
         position "top"          // "top" or "bottom"
         height 32               // 16 to 128 logical pixels
@@ -511,9 +511,11 @@ notification centre. With `replace-windows`, the shell turns off each app's Wind
 runs and restores every setting it changed when it stops, when the option is turned off, or on its
 next start after a crash (`winiri-shell --restore-notifications`).
 
-Without a `shell` block the bar is off. The bundled config for new installs turns it on, with
-`replace-taskbar` commented out. Each option left out keeps the default shown above (`osd`
-options default to off). A bar zone lists its modules in order, and a zone with none is empty.
+Without a `shell` block the bar is off. The bundled config for new installs turns it on.
+By default Winiri hides the Windows taskbar on every monitor while the bar runs and restores
+the previous taskbar settings when it stops. Set `replace-taskbar false` to keep the Windows
+taskbar visible. The `osd` options default to off.
+A bar zone lists its modules in order, and a zone with none is empty.
 The modules are `workspaces`, `title`, `media`, `network`, `bluetooth`, `volume`, `brightness`, `battery`,
 `keyboard-layout`, `clock` and `power`; `tray` is also accepted and will be shown in a later
 release. Workspace pills show each workspace's number, the active one highlighted. Click

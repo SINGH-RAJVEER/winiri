@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 pub struct ShellConfig {
     /// winiri runs (and supervises) `winiri-shell.exe`.  Off without a `shell { }` section.
     pub on: bool,
-    /// Hide the Windows taskbar while the shell runs.
+    /// Hide the Windows taskbar while the shell runs (on by default).
     pub replace_taskbar: bool,
     pub bar: ShellBarConfig,
     pub clock: ShellClockConfig,
@@ -27,7 +27,7 @@ impl Default for ShellConfig {
     fn default() -> Self {
         Self {
             on: false,
-            replace_taskbar: false,
+            replace_taskbar: true,
             bar: ShellBarConfig::default(),
             clock: ShellClockConfig::default(),
             osd: ShellOsdConfig::default(),
@@ -260,10 +260,10 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_object_is_the_default_and_the_default_is_off() {
+    fn an_empty_object_defaults_to_shell_off_and_taskbar_replacement_on() {
         let config: ShellConfig = serde_json::from_str("{}").unwrap();
         assert_eq!(config, ShellConfig::default());
         assert!(!config.on);
-        assert!(!config.replace_taskbar);
+        assert!(config.replace_taskbar);
     }
 }

@@ -25,6 +25,7 @@ use crate::monitors::{self, Rect};
 use crate::osd::{self, OsdKind};
 use crate::panel::{self, PanelKind, PanelRequest};
 use crate::services::Services;
+use crate::taskbar;
 use crate::widgets::volume::WHEEL_STEP;
 
 /// The claims for a config (`None`: winiri sent none yet) and the
@@ -46,7 +47,7 @@ pub fn claims_for(config: Option<&ShellConfig>, hide_taskbar: bool) -> Vec<Claim
             claims.push(Claim::QuickSettings);
         }
     }
-    if hide_taskbar || config.is_some_and(|c| c.replace_taskbar) {
+    if taskbar::want_hidden(config, hide_taskbar) {
         claims.push(Claim::TaskbarKeys);
     }
     claims.push(Claim::Launcher);
@@ -227,7 +228,7 @@ mod tests {
         // The default bar has volume, network and Bluetooth; the volume OSD is off.
         assert_eq!(
             claims_for(Some(&ShellConfig::default()), false),
-            [Claim::QuickSettings, Claim::Launcher]
+            [Claim::QuickSettings, Claim::TaskbarKeys, Claim::Launcher]
         );
     }
 

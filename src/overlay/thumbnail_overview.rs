@@ -396,21 +396,20 @@ fn source_crop(dst: Rect, bounds: Rect, visible: Rect, source: (i32, i32)) -> Op
     ))
 }
 
-/// Place the caption above the card when the whole line fits between cards.
-/// DWM draws window previews over anything painted inside the card.
-fn workspace_caption(card: Rect, previous_bottom: i32, text_height: u32) -> Rect {
+/// Place the caption above the card when the whole line fits between cards, else
+/// leave it out. DWM draws window previews over anything painted inside the card,
+/// and while the camera zooms out from 1.0 the card fills the monitor, so an
+/// in-card caption would flash in the corner of the first frames.
+fn workspace_caption(card: Rect, previous_bottom: i32, text_height: u32) -> Option<Rect> {
     let above = card.loc.y - 5 - text_height as i32;
-    let top = if above >= previous_bottom.max(0) + 4 {
-        above
-    } else {
-        card.loc.y + 5
-    };
-    Rect::new(
-        card.loc.x + 6,
-        top,
-        card.size.w.saturating_sub(12),
-        text_height,
-    )
+    (above >= previous_bottom.max(0) + 4).then(|| {
+        Rect::new(
+            card.loc.x + 6,
+            above,
+            card.size.w.saturating_sub(12),
+            text_height,
+        )
+    })
 }
 
 #[cfg(target_os = "windows")]
@@ -876,13 +875,15 @@ mod win {
                     let caption =
                         workspace_caption(r, previous_bottom, metrics.tmHeight.max(1) as u32);
                     previous_bottom = r.bottom();
-                    let mut text: Vec<u16> = ws.label.encode_utf16().collect();
-                    let _ = DrawTextW(
-                        dc,
-                        &mut text,
-                        &mut native_rect(caption),
-                        DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
-                    );
+                    if let Some(caption) = caption {
+                        let mut text: Vec<u16> = ws.label.encode_utf16().collect();
+                        let _ = DrawTextW(
+                            dc,
+                            &mut text,
+                            &mut native_rect(caption),
+                            DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
+                        );
+                    }
                 }
                 if let Some(id) = self.hovered.filter(|id| Some(*id) != context.focused) {
                     if let Some(rect) = self
@@ -1426,11 +1427,24 @@ mod tests {
     #[test]
     fn workspace_caption_clears_previews_and_stays_within_card_width() {
         let card = Rect::new(60, 84, 280, 130);
-        let label = workspace_caption(card, 50, 16);
+        let label = workspace_caption(card, 50, 16).unwrap();
         assert!(label.loc.y >= 54 && label.bottom() < card.loc.y);
         assert!(label.loc.x >= card.loc.x && label.right() <= card.right());
-        assert_eq!(workspace_caption(card, 80, 16).loc.y, 89);
-        assert_eq!(workspace_caption(Rect::new(0, 1, 8, 12), 0, 16).size.w, 0);
+        assert_eq!(
+            workspace_caption(Rect::new(0, 30, 8, 12), 0, 16)
+                .unwrap()
+                .size
+                .w,
+            0
+        );
+    }
+
+    #[test]
+    fn a_caption_with_no_room_above_its_card_is_left_out() {
+        let card = Rect::new(60, 84, 280, 130);
+        assert_eq!(workspace_caption(card, 80, 16), None);
+        // A card that fills the monitor, as on the first frames of the zoom-out.
+        assert_eq!(workspace_caption(Rect::new(0, 0, 1920, 1080), 0, 16), None);
     }
 
     #[test]

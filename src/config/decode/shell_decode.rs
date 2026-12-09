@@ -236,8 +236,8 @@ mod tests {
     }
 
     #[test]
-    fn replace_taskbar_is_a_flag() {
-        assert!(!shell("shell { on; }").replace_taskbar);
+    fn replace_taskbar_is_a_flag_enabled_by_default() {
+        assert!(shell("shell { on; }").replace_taskbar);
         assert!(shell("shell { replace-taskbar; }").replace_taskbar);
         assert!(!shell("shell { replace-taskbar false; }").replace_taskbar);
     }
@@ -335,10 +335,10 @@ mod tests {
     }
 
     #[test]
-    fn the_bundled_config_turns_the_bar_on_and_leaves_the_taskbar_alone() {
+    fn the_bundled_config_turns_the_bar_on_and_replaces_the_taskbar() {
         let config = crate::config::Config::default_config().shell;
         assert!(config.on);
-        assert!(!config.replace_taskbar);
+        assert!(config.replace_taskbar);
         assert_eq!(
             ShellConfig {
                 on: false,

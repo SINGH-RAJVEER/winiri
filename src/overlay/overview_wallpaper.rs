@@ -4,6 +4,7 @@ use crate::config::overview_config::{OverviewConfig, WallpaperConfig};
 use crate::utils::Rect;
 use anyhow::{ensure, Result};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::{Arc, Mutex};
 use windows::core::{PCWSTR, PWSTR};
 use windows::Win32::Foundation::GENERIC_READ;
 use windows::Win32::Graphics::Imaging::*;
@@ -19,16 +20,23 @@ struct Request {
     style: WallpaperConfig,
 }
 
+type Pixels = Arc<Vec<u32>>;
+
+/// The last decoded backdrop, kept across overview sessions. Each open creates a
+/// fresh [`Cache`]; without this it would paint a flat placeholder for the first
+/// frames of every open while the wallpaper decodes again.
+static LAST: Mutex<Option<(Request, Pixels)>> = Mutex::new(None);
+
 #[derive(Default)]
 pub(super) struct Cache {
     request: Option<Request>,
-    pending: Option<Receiver<Option<Vec<u32>>>>,
-    pixels: Option<Vec<u32>>,
+    pending: Option<Receiver<Option<Pixels>>>,
+    pixels: Option<Pixels>,
 }
 
 impl Cache {
     pub(super) fn pixels(&self) -> Option<&[u32]> {
-        self.pixels.as_deref()
+        self.pixels.as_deref().map(Vec::as_slice)
     }
 
     pub(super) fn update(
@@ -45,18 +53,29 @@ impl Cache {
             });
         if next != self.request {
             self.request = next;
+            // Show the previous session's backdrop at once, then still reload it in
+            // the background in case the desktop wallpaper changed since.
+            let cached = next.and_then(|request| {
+                let last = LAST.lock().ok()?;
+                last.as_ref()
+                    .filter(|(r, _)| *r == request)
+                    .map(|(_, pixels)| pixels.clone())
+            });
             self.pending = next.and_then(|request| {
                 let (tx, rx) = mpsc::channel();
                 std::thread::Builder::new()
                     .name("winiri-overview-wallpaper".into())
                     .spawn(move || {
                         let pixels = match load(request) {
-                            Ok(pixels) => pixels,
+                            Ok(pixels) => pixels.map(Arc::new),
                             Err(error) => {
                                 tracing::debug!("Overview wallpaper unavailable: {error}");
                                 None
                             }
                         };
+                        if let Ok(mut last) = LAST.lock() {
+                            *last = pixels.clone().map(|p| (request, p));
+                        }
                         if tx.send(pixels).is_ok() {
                             wake();
                         }
@@ -64,13 +83,20 @@ impl Cache {
                     .ok()?;
                 Some(rx)
             });
-            return self.pixels.take().is_some();
+            let changed = self.pixels.is_some() || cached.is_some();
+            self.pixels = cached;
+            return changed;
         }
         match self.pending.as_ref().map(Receiver::try_recv) {
             Some(Ok(pixels)) => {
                 self.pending = None;
+                let changed = match (&self.pixels, &pixels) {
+                    (Some(old), Some(new)) => old != new,
+                    (None, None) => false,
+                    _ => true,
+                };
                 self.pixels = pixels;
-                self.pixels.is_some()
+                changed
             }
             Some(Err(TryRecvError::Disconnected)) => {
                 self.pending = None;

@@ -173,7 +173,7 @@ hotkey-overlay {
 // Without a shell block the bar is off; `off` here turns it off too.
 shell {
     on
-    // replace-taskbar        // hide the Windows taskbar while the bar runs
+    // replace-taskbar false  // keep the Windows taskbar visible
     bar {
         position "top"        // "top" or "bottom"
         height 32             // 16 to 128 logical pixels
