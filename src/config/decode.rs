@@ -208,6 +208,10 @@ pub fn decode_config_bytes(bytes: &[u8]) -> Result<String, String> {
     }
     if bytes.starts_with(&[0xFF, 0xFE]) || bytes.starts_with(&[0xFE, 0xFF]) {
         let little = bytes[0] == 0xFF;
+        if bytes.len() % 2 != 0 {
+            // A save cut off halfway through its last code unit.
+            return Err("the UTF-16 file ends in the middle of a character".into());
+        }
         let units: Vec<u16> = bytes[2..]
             .chunks_exact(2)
             .map(|c| {
@@ -5478,6 +5482,9 @@ overview { backdrop-color \"#000000\" }",
             be.extend_from_slice(&u.to_be_bytes());
         }
         assert_eq!(decode_config_bytes(&be).unwrap(), "ab");
+        let mut cut = utf16.clone();
+        cut.push(b'x');
+        assert!(decode_config_bytes(&cut).is_err(), "an orphan byte is not dropped");
         let err = decode_config_bytes(b"layout \xFF").unwrap_err();
         assert!(err.contains("UTF-8"), "{}", err);
         // A BOM at the start of a config does not hide its first section.

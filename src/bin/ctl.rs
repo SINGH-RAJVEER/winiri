@@ -645,6 +645,10 @@ fn real_main() -> Result<()> {
         // Keep the existing winiri success/result wrapper, even for requests
         // that also have an unwrapped niri representation.
         println!("{}", serde_json::to_string_pretty(&response)?);
+        // Same exit status as human mode: a daemon-side rejection is a failure.
+        if response.get("success").and_then(|v| v.as_bool()) == Some(false) {
+            std::process::exit(1);
+        }
         return Ok(());
     }
 
