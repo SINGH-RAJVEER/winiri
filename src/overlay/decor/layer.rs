@@ -467,11 +467,16 @@ fn make_tab_rectangles_hittable(surf: &mut Surface<'_>, spec: &DecorSpec, bounds
 }
 
 /// One layered window.
+///
+/// It keeps no bitmap: `UpdateLayeredWindow` copies the pixels into the window's own
+/// surface before it returns, so the DIB lives for one paint only. A retained full-bounds
+/// DIB per decoration used to hold about one screen of ARGB pixels at rest (see
+/// docs/PERF-memory-notes.md), and was rarely reused: a focus change alters the ring and so
+/// the frame's size, which already forced a new bitmap.
 struct Overlay {
     hwnd: HWND,
     spec: DecorSpec,
     bounds: Rect,
-    dib: Option<Dib>,
 }
 
 impl Overlay {
@@ -507,7 +512,6 @@ impl Overlay {
             hwnd,
             spec: spec.clone(),
             bounds: Rect::new(b.loc.x, b.loc.y, 0, 0),
-            dib: None,
         })
     }
 
@@ -516,14 +520,12 @@ impl Overlay {
     unsafe fn paint(&mut self, spec: &DecorSpec) -> bool {
         let b = spec.bounds();
         let (w, h) = (b.size.w as i32, b.size.h as i32);
-        let reuse = matches!(&self.dib, Some(d) if d.w == w && d.h == h);
-        if !reuse {
-            self.dib = Dib::new(w, h);
-        }
-        let Some(dib) = self.dib.as_mut() else {
+        // Released when this returns, after UpdateLayeredWindow has copied it.
+        let Some(mut dib) = Dib::new(w, h) else {
             return false;
         };
         {
+            // CreateDIBSection does not document its memory as zeroed: clear it.
             let mut surf = dib.surface();
             surf.clear();
             spec.render(&mut surf, (b.loc.x, b.loc.y));

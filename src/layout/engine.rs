@@ -42,6 +42,8 @@ mod floating_height_parity_tests;
 #[cfg(test)]
 mod floating_width_list_parity_tests;
 #[cfg(test)]
+mod frame_cost_tests;
+#[cfg(test)]
 mod lane_f_integration_tests;
 mod monitor_actions;
 #[cfg(test)]
@@ -983,6 +985,13 @@ pub struct TilingEngine {
     /// the loop looking every 33 ms.
     last_noted_workspace: Option<i32>,
     frame_in_progress: bool,
+    /// Where each tile was last seen, so `locate_window` need not scan every column of
+    /// every workspace (layout passes look up each tile several times per frame). Only a
+    /// hint: every hit is checked against the live columns before it is returned, and a
+    /// stale or missing entry falls back to the full scan, which flags the index for a
+    /// rebuild at the start of the next layout pass.
+    location_index: HashMap<WindowId, (OutputId, i32, usize)>,
+    location_index_stale: std::sync::atomic::AtomicBool,
     /// True while `apply_layout_for_monitor` is committing a SetWindowPos batch.  A size
     /// change reported meanwhile is winiri's own, not the window's: the self-resize
     /// reconciliation must not adopt it (niri only reads the size a *client* committed,
@@ -1090,6 +1099,8 @@ impl TilingEngine {
             animation_wake: None,
             last_noted_workspace: None,
             frame_in_progress: false,
+            location_index: HashMap::new(),
+            location_index_stale: std::sync::atomic::AtomicBool::new(true),
             applying_batch: false,
             transitions: Default::default(),
             gesture_output: None,
@@ -2754,6 +2765,28 @@ impl TilingEngine {
     /// Find `window_id` on any monitor and workspace.
     /// Returns `(monitor, workspace id, column index)`.
     pub fn locate_window(&self, window_id: WindowId) -> Option<(OutputId, i32, usize)> {
+        let hint = self.location_index.get(&window_id).copied();
+        if let Some((output, workspace, column)) = hint {
+            // A window is in at most one column, so a verified hint is the scan's answer.
+            let holds = self
+                .monitors
+                .get(&output)
+                .and_then(|monitor| monitor.workspaces.get(&workspace))
+                .and_then(|ws| ws.columns.get(column))
+                .is_some_and(|col| col.index_of(window_id).is_some());
+            if holds {
+                return hint;
+            }
+        }
+        let found = self.scan_for_window(window_id);
+        if found.is_some() || hint.is_some() {
+            self.location_index_stale
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        found
+    }
+
+    fn scan_for_window(&self, window_id: WindowId) -> Option<(OutputId, i32, usize)> {
         for (output_id, monitor) in self.monitors.iter() {
             for (workspace_id, workspace) in &monitor.workspaces {
                 if let Some(column_idx) = workspace.find_window_column(window_id) {
@@ -2762,6 +2795,32 @@ impl TilingEngine {
             }
         }
         None
+    }
+
+    /// Re-index every tile when a lookup since the last rebuild missed the index. Called
+    /// at the start of a layout pass, which then looks each tile up in O(1).
+    fn refresh_location_index(&mut self) {
+        if !self
+            .location_index_stale
+            .swap(false, std::sync::atomic::Ordering::Relaxed)
+        {
+            return;
+        }
+        self.location_index.clear();
+        for (output_id, monitor) in self.monitors.iter() {
+            for (workspace_id, workspace) in &monitor.workspaces {
+                for (column_idx, column) in workspace.columns.iter().enumerate() {
+                    for tile in &column.tiles {
+                        // Keep the first location, like the scan.
+                        self.location_index.entry(tile.window_id).or_insert((
+                            *output_id,
+                            *workspace_id,
+                            column_idx,
+                        ));
+                    }
+                }
+            }
+        }
     }
 
     /// Scroll the focused monitor's active workspace so that its focused column
@@ -3079,6 +3138,7 @@ impl TilingEngine {
         activate_focus: bool,
         horizontal_frame: bool,
     ) {
+        self.refresh_location_index();
         self.note_focused_workspace();
         self.refresh_strip_widths(output_id);
         // After `restore_all` nothing is laid out any more (see `shut_down`).

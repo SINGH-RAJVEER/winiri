@@ -1,6 +1,6 @@
 //! Native ownership stays on the existing hotkey/message thread. Commands never
 //! wait for that thread under the engine lock, and never call back into the engine.
-use super::{blit, crop, geometry, Effect, Scene, Snapshot, Tile};
+use super::{blit, crop, geometry, union, Effect, Scene, Snapshot, Tile};
 use crate::utils::Rect;
 use parking_lot::Mutex;
 use std::cell::RefCell;
@@ -292,12 +292,11 @@ struct Host {
     bounds: Rect,
     canvas: Canvas,
     scenes: BTreeMap<u64, NativeScene>,
-    /// The screen rectangles the last frame drew into. Once the canvas has been cleared,
-    /// every other canvas pixel is zero: only these are cleared for the next frame.
+    /// The screen rectangles the last frame drew into. Every other canvas pixel is zero,
+    /// and so is the window's copy of it: only these are cleared and uploaded again.
     drawn: Vec<Rect>,
-    /// The whole canvas has been cleared once (the canvas and the bounds live as long
-    /// as this host).
-    cleared: bool,
+    /// The window has received one complete frame.
+    uploaded: bool,
 }
 impl Host {
     unsafe fn new() -> Option<Self> {
@@ -344,7 +343,7 @@ impl Host {
             canvas,
             scenes: BTreeMap::new(),
             drawn: Vec::new(),
-            cleared: false,
+            uploaded: false,
         })
     }
     unsafe fn add(&mut self, scene: Scene) {
@@ -422,14 +421,13 @@ impl Host {
     }
     unsafe fn paint(&mut self) -> bool {
         // Only what the last frame drew is not zero: clearing that clears the canvas.
-        if self.cleared {
-            for r in self.drawn.drain(..) {
-                self.canvas.clear_rect(r, self.bounds);
+        let previous = std::mem::take(&mut self.drawn);
+        if self.uploaded {
+            for r in &previous {
+                self.canvas.clear_rect(*r, self.bounds);
             }
         } else {
             self.canvas.clear();
-            self.drawn.clear();
-            self.cleared = true;
         }
         let mut registrations = 0;
         let mut last_effect = 0;
@@ -531,20 +529,53 @@ impl Host {
             AlphaFormat: AC_SRC_ALPHA as u8,
             ..Default::default()
         };
-        if UpdateLayeredWindow(
-            self.hwnd,
-            HDC::default(),
-            Some(&pos),
-            Some(&size),
-            self.canvas.dc,
-            Some(&src),
-            COLORREF(0),
-            Some(&blend),
-            ULW_ALPHA,
-        )
-        .is_err()
-        {
-            return false;
+        // Pixels outside both frames' drawings are zero in the canvas and in the window
+        // already, so after the first complete frame only their union is uploaded
+        // (`prcDirty` is relative to the window, like the canvas). A frame that draws
+        // nothing after one that drew nothing changes nothing.
+        let dirty = previous
+            .iter()
+            .chain(&self.drawn)
+            .fold(None, |acc, r| union(acc, Some(*r)));
+        if !self.uploaded {
+            if UpdateLayeredWindow(
+                self.hwnd,
+                HDC::default(),
+                Some(&pos),
+                Some(&size),
+                self.canvas.dc,
+                Some(&src),
+                COLORREF(0),
+                Some(&blend),
+                ULW_ALPHA,
+            )
+            .is_err()
+            {
+                return false;
+            }
+            self.uploaded = true;
+        } else if let Some(dirty) = dirty {
+            let rect = RECT {
+                left: dirty.loc.x - self.bounds.loc.x,
+                top: dirty.loc.y - self.bounds.loc.y,
+                right: dirty.right() - self.bounds.loc.x,
+                bottom: dirty.bottom() - self.bounds.loc.y,
+            };
+            let info = UPDATELAYEREDWINDOWINFO {
+                cbSize: std::mem::size_of::<UPDATELAYEREDWINDOWINFO>() as u32,
+                hdcDst: HDC::default(),
+                pptDst: &pos,
+                psize: &size,
+                hdcSrc: self.canvas.dc,
+                pptSrc: &src,
+                crKey: COLORREF(0),
+                pblend: &blend,
+                dwFlags: ULW_ALPHA,
+                prcDirty: &rect,
+            };
+            if !UpdateLayeredWindowIndirect(self.hwnd, &info).as_bool() {
+                return false;
+            }
         }
         prop(self.hwnd, w!("WiniriAnimationKind"), last_effect);
         prop(self.hwnd, w!("WiniriAnimationSource"), first_source);

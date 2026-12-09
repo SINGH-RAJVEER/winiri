@@ -196,7 +196,7 @@ pub(super) fn crop(dst: Rect, clip: Rect, width: u32, height: u32) -> Option<(Re
 /// Draw `image`, scaled (nearest neighbour) into `dst` and clipped to `clip`, onto a
 /// canvas `width` pixels wide that shows the screen rectangle `origin`, blending it at
 /// `alpha` over what is there. Returns the screen rectangle that was written, so the
-/// caller can clear just that for the next frame.
+/// caller can clear and upload just that.
 ///
 /// The arithmetic is the one the per-pixel loop always used; source columns are worked out
 /// once per call rather than with a 64-bit division per pixel, and an opaque image is
@@ -252,6 +252,21 @@ pub(super) fn blit(
         }
     }
     Some(visible)
+}
+
+/// The smallest rectangle holding both, with an empty side ignored.
+pub(super) fn union(a: Option<Rect>, b: Option<Rect>) -> Option<Rect> {
+    match (a, b) {
+        (Some(a), Some(b)) => {
+            let l = a.loc.x.min(b.loc.x);
+            let t = a.loc.y.min(b.loc.y);
+            let r = a.right().max(b.right());
+            let bottom = a.bottom().max(b.bottom());
+            Some(Rect::new(l, t, (r - l) as u32, (bottom - t) as u32))
+        }
+        (a, None) => a,
+        (None, b) => b,
+    }
 }
 
 #[cfg(test)]
@@ -357,6 +372,16 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn union_covers_both_and_ignores_nothing() {
+        let a = Rect::new(-5, 10, 10, 10);
+        let b = Rect::new(20, -3, 4, 4);
+        assert_eq!(union(Some(a), Some(b)), Some(Rect::new(-5, -3, 29, 23)));
+        assert_eq!(union(Some(a), None), Some(a));
+        assert_eq!(union(None, Some(b)), Some(b));
+        assert_eq!(union(None, None), None);
     }
 
     /// `cargo test --release --lib overlay::compositor::tests::bench_ -- --ignored --nocapture`
