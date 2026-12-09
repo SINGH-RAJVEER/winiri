@@ -804,9 +804,16 @@ impl IpcServer {
                     let eng = engine.read();
                     let windows = build_window_infos(&eng);
                     let mut workspaces = Vec::new();
+                    let focused = eng.focused_output();
+                    let mut active_workspace = None;
                     for (oid, monitor) in eng.monitors().iter() {
                         let ws = monitor.workspace();
                         let number = eng.workspace_number_on(*oid, monitor.active_workspace_id());
+                        // The active workspace is the one on the focused monitor, not
+                        // whichever monitor happens to be registered first.
+                        if Some(*oid) == focused || active_workspace.is_none() {
+                            active_workspace = Some(format!("workspace-{}", number));
+                        }
                         workspaces.push(WorkspaceInfo {
                             name: format!("workspace-{}", number),
                             id: number as u32,
@@ -815,7 +822,6 @@ impl IpcServer {
                                 .unwrap_or(0),
                         });
                     }
-                    let active_workspace = workspaces.first().map(|w| w.name.clone());
                     serde_json::json!({
                         "success": true,
                         "result": {
