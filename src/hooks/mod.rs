@@ -11,7 +11,7 @@ use tracing::info;
 use crate::backend::BackendHandle;
 
 pub use crate::backend::hooks::clear_backend;
-pub use spawner::{Notification, ScreenshotEvent, Spawner};
+pub use spawner::{spawn_through_shell, Notification, ScreenshotEvent, Spawner};
 pub use startup::StartupManager;
 pub use tray::{TrayAction, TrayIcon};
 

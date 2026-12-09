@@ -202,6 +202,10 @@ async fn run(args: Args) -> Result<()> {
     info!("║ winiri - Scrollable Tiling WM              ║");
     info!("║ Niri-style window manager for Windows    ║");
     info!("╚══════════════════════════════════════════╝");
+    info!(
+        "{}",
+        winiri::backend::privilege::AdminWindowAccess::current().describe()
+    );
 
     // Startup probe: known GPU OEM utilities that hijack chords like
     // Ctrl+Alt+Arrows for screen rotation.  We can't take the chord back

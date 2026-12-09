@@ -5,6 +5,13 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- Groundwork for tiling the windows of programs run as administrator
+  ([#1](https://github.com/SINGH-RAJVEER/winiri/issues/1)). A build made with
+  `WINIRI_UIACCESS=1` asks for `uiAccess` in `winiri.exe`'s manifest; signed and
+  installed under Program Files, it can move and focus administrator windows without
+  running as administrator. Default builds are unchanged. Task Manager is no longer
+  excluded from tiling, Winiri Settings starts Winiri through the shell, and the log
+  says at startup whether Winiri can manage administrator windows.
 - Tiled windows lose the minimize, maximize and close buttons on their native title bar,
   since Winiri lays them out and the keyboard closes, floats and maximizes them. It is on by
   default; switch it off in Settings (Layout → Title bars) or with
