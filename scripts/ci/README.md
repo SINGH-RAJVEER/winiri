@@ -110,6 +110,37 @@ only local fixtures (no Rust build or executable launch):
 powershell -NoProfile -File scripts/ci/test-package-release.ps1
 ```
 
+### Code signing
+
+`scripts/sign-windows.ps1` is the only signing path: SHA-256 Authenticode signatures
+with an RFC 3161 timestamp, made with the Windows SDK's `signtool`, and checked
+afterwards (each file must be signed by exactly the configured certificate;
+`-RequireTrusted` also demands a chain Windows trusts). The certificate comes from the
+environment, never the command line:
+
+| Variable | Meaning |
+| --- | --- |
+| `WINIRI_SIGNING_PFX_BASE64`, `WINIRI_SIGNING_PFX_PASSWORD` | a PFX (code-signing certificate and private key), base64-encoded |
+| `WINIRI_SIGNING_THUMBPRINT` | or a certificate with its key in `Cert:\CurrentUser\My` (hardware token, local test certificate) |
+| `WINIRI_SIGNING_TIMESTAMP_URL` | timestamp server; default `http://timestamp.digicert.com` |
+| `WINIRI_SIGNING_NO_TIMESTAMP=1` | skip the timestamp (offline local tests only) |
+
+In `release.yml`, **Sign release binaries** signs `winiri.exe`, `winiri-ctl.exe`,
+`winiri-settings.exe` and `winiri-shell.exe` in place before packaging, so the ZIP and the
+installer carry the same signed bytes. `package-windows.ps1 -Sign` then refuses a payload
+not signed by that certificate, signs the setup program and its uninstaller through Inno
+Setup's `SignTool` hook, and records the signer in the installer manifest (`signing`).
+
+To enable it, add the repository secrets `WINIRI_SIGNING_PFX_BASE64` and
+`WINIRI_SIGNING_PFX_PASSWORD` (only the release job reads them). Without them the release
+is built unsigned, as before, and the run shows an *Unsigned release* warning. A
+certificate that chains to a root Windows trusts is required for `uiAccess`
+([#5](https://github.com/SINGH-RAJVEER/winiri/issues/5)); a self-signed one only works on
+machines that trust it by hand.
+
+`scripts/ci/test-sign-windows.ps1` tests the script with a throwaway self-signed
+certificate (no administrator rights, no network) and removes it again; CI runs it.
+
 ## Validation before pushing
 
 Parse workflow YAML and run `actionlint .github/workflows/*.yml` if available.
