@@ -311,7 +311,6 @@ fn verify_startup_entry_with_default(
 }
 
 pub async fn start(config: &Path) -> Result<String> {
-    use std::os::windows::process::CommandExt;
     validate_start_config(config)?;
     let pipe = crate::ipc::pipe_path();
     let version = crate::version_string();
@@ -322,12 +321,16 @@ pub async fn start(config: &Path) -> Result<String> {
         daemon.is_file(),
         "Winiri.exe is missing beside Settings. Repair the installation."
     );
-    let child = std::process::Command::new(&daemon)
-        .arg("--config")
-        .arg(config)
-        .creation_flags(0x08000000)
-        .spawn()?;
-    let pid = child.id();
+    // Through the shell: an installed winiri.exe may ask for uiAccess, which
+    // CreateProcess refuses to start (see docs/ELEVATION.md).
+    let pid = crate::hooks::spawn_through_shell(
+        &daemon,
+        &[std::ffi::OsStr::new("--config"), config.as_os_str()],
+    )?;
+    ensure!(
+        pid != 0,
+        "Winiri could not be started: Windows gave no process for it."
+    );
     wait_started_at(&pipe, config, pid, &version, LIFECYCLE_TIMEOUT).await
 }
 

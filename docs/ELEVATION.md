@@ -2,9 +2,11 @@
 
 ## Scope and current behaviour
 
-This is a design note, not an elevation implementation. winiri does not gain a task,
-`uiAccess` manifest, automatic UAC prompt or administrative token from this change.
-The default remains a normal-integrity (normally medium) desktop process.
+Winiri never runs with an administrative token and never asks for one. The chosen
+way to manage the windows of programs run as administrator is a signed `uiAccess`
+build (see [The uiAccess build](#the-uiaccess-build) below and the tracking issue
+[#5](https://github.com/SINGH-RAJVEER/winiri/issues/5)). Builds are normal-integrity
+(normally medium) desktop processes unless they are built with `WINIRI_UIACCESS=1`.
 
 `winiri.exe --register-autostart` writes the `winiri` value under
 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`. It is a `REG_SZ` command
@@ -77,13 +79,43 @@ a UI-capable process is still security-sensitive. Validate actual hook and windo
 operations on supported Windows versions rather than claiming parity from the
 manifest alone.
 
-## Decision and verification boundary
+## The uiAccess build
 
-Keep normal integrity as the documented default. A future interactive scheduled
-task is the smaller deployment change for users who deliberately accept a fully
-elevated manager; signed uiAccess merits evaluation for a UI-only, least-privilege
-release once signing and trusted installation are available. Neither option is
-implemented or enabled here.
+Decision: signed `uiAccess`, not an elevated manager. Winiri keeps the user's
+normal token, so the programs it starts are not elevated and the IPC pipe and its
+clients (`winiri-ctl`, `winiri-shell`, Winiri Settings) are unchanged, and no UAC
+prompt appears when it starts.
+
+**Building it.** `build.rs` embeds `resources/winiri.manifest` in every binary.
+With `WINIRI_UIACCESS=1` (or `true`) in the build environment, `winiri.exe` alone
+gets the same manifest with `uiAccess="true"`; `winiri-ctl.exe` and
+`winiri-settings.exe` never ask for it. The linker's own UAC fragment is turned off
+(`/MANIFESTUAC:NO`), so the manifest file is the only source of the setting.
+
+**When Windows honours it.** Only for an executable that is Authenticode-signed with
+a certificate the machine trusts **and** installed in a secure location (Program
+Files or System32, under the default "Only elevate UIAccess applications that are
+installed in secure locations" policy). Anything else is refused at start, before
+any winiri code runs: `ShellExecute` reports *"A referral was returned from the
+server"* (`0x8007202B`). That is why the default build does not ask for it: only a
+signed, per-machine release build should be built with `WINIRI_UIACCESS=1`.
+
+**Starting it.** `CreateProcess` refuses a `uiAccess` executable
+(`ERROR_ELEVATION_REQUIRED`); it has to be started through the shell. The Run-key
+autostart, Start-menu shortcuts and `scripts/dev-restart.ps1` (`Start-Process`)
+already are; Winiri Settings starts the daemon through `ShellExecuteExW`
+(`hooks::spawn_through_shell`), and anything new that starts `winiri.exe` must too.
+
+**Checking it.** At startup the log says which applies:
+`UI access: on - windows of programs run as administrator are managed`,
+`running as administrator - ...`, or `UI access: off - ... can't be moved or focused`
+(`backend::privilege::AdminWindowAccess`).
+
+**Task Manager** is no longer on the never-manage list. Without UI access it runs
+elevated on administrator accounts and is handled like any other window Winiri can't
+move: after three refused moves it floats and is left alone.
+
+## Verification boundary
 
 The tests in `src/hooks/startup.rs` exercise only pure command-string construction
 for spaced, unspaced, Unicode and UNC executable paths. They do not open or write
