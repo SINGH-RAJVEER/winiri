@@ -2208,6 +2208,15 @@ impl TilingEngine {
             self.os_foreground = None;
         }
 
+        // A monitor that went away keeps a picture of its workspaces to restore when it comes
+        // back; when no other monitor took them, that picture is the only place the window
+        // lives. Without this the tile of a window closed in the meantime would come back.
+        for kept in self.unplugged.values_mut() {
+            kept.monitor.remove_window(window_id);
+            kept.floats.remove(&window_id);
+            kept.minimized.remove(&window_id);
+        }
+
         let tiled = self.tiled_windows.remove(&window_id).is_some();
         if let Some((output_id, workspace_id)) = location {
             if tiled {
@@ -17896,6 +17905,24 @@ mod tests {
             vec![0],
             "the new monitor is as it was: one empty workspace"
         );
+    }
+
+    #[test]
+    fn test_a_window_closed_while_the_last_monitor_is_away_does_not_come_back() {
+        let be = BackendHandle::default_for_test();
+        let mut engine = make_engine();
+        let a = engine.focused_output().unwrap();
+        engine.add_window(make_window(101, 100, 100), &be);
+        engine.add_window(make_window(102, 100, 100), &be);
+
+        engine.unregister_monitor(&a);
+        engine.remove_window(WindowId::new(102), &be);
+        engine.register_monitor(a, Rect::new(0, 0, 1920, 1080), Rect::new(0, 0, 1920, 1040));
+
+        assert_eq!(where_is(&engine, 101), Some((a, 0, 0)));
+        assert_eq!(where_is(&engine, 102), None, "the closed window has no tile");
+        let ws = engine.monitors().get(&a).unwrap().workspaces.get(&0).unwrap();
+        assert_eq!(ws.columns.len(), 1);
     }
 
     #[test]
