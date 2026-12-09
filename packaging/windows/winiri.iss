@@ -59,6 +59,12 @@ OutputDir={#Stage}
 OutputBaseFilename={#OutputBase}
 Compression=lzma2
 SolidCompression=yes
+#ifdef Signed
+; package-windows.ps1 -Sign defines the "winiri" sign tool (scripts/sign-windows.ps1) on the
+; compiler command line; the setup program and its uninstaller are both signed with it.
+SignTool=winiri
+SignedUninstaller=yes
+#endif
 
 [Types]
 Name: "full"; Description: "Winiri and winiri-shell (window manager, status bar, panels and notifications)"
