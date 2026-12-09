@@ -11,7 +11,7 @@ mod wgc;
 
 use anyhow::{ensure, Context, Result};
 use parking_lot::{Mutex, RwLock};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use tracing::{debug, info, warn};
 use windows::core::w;
 use windows::Win32::Foundation::{HWND, RECT};
@@ -166,32 +166,50 @@ fn save_image_inner(
     explicit_path: Option<&Path>,
 ) -> Result<Option<String>> {
     let png = encode::png(image)?;
-    clipboard::copy(image, &png).context("copying screenshot to clipboard")?;
+    // The clipboard can be held open by another application; that must not cost the user
+    // the file they asked for, so the two destinations are tried independently.
+    let copied = match clipboard::copy(image, &png).context("copying screenshot to clipboard") {
+        Ok(()) => true,
+        Err(error) if write_to_disk => {
+            warn!("Screenshot not copied to the clipboard: {error:#}");
+            false
+        }
+        Err(error) => return Err(error),
+    };
     let path = if !write_to_disk {
         None
     } else {
         match explicit_path {
-            Some(path) => Some(path.to_path_buf()),
-            None => path::resolve(&SETTING.read())?,
+            Some(path) => Some((path.to_path_buf(), false)),
+            None => path::resolve(&SETTING.read())?.map(|p| (p, true)),
         }
     };
-    let saved = if let Some(path) = path {
-        let result = (|| -> Result<()> {
+    let saved = if let Some((path, generated)) = path {
+        let result = (|| -> Result<PathBuf> {
             if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
                 std::fs::create_dir_all(parent)?;
             }
-            std::fs::write(&path, &png).with_context(|| format!("saving {}", path.display()))?;
-            Ok(())
+            if generated {
+                write_new(&path, &png)
+            } else {
+                std::fs::write(&path, &png)
+                    .with_context(|| format!("saving {}", path.display()))?;
+                Ok(path.clone())
+            }
         })();
         match result {
-            Ok(()) => Some(path.to_string_lossy().into_owned()),
+            Ok(path) => Some(path.to_string_lossy().into_owned()),
             Err(error) => {
-                // A failed disk write never loses the successful clipboard capture.
-                warn!("Screenshot copied but not saved: {error:#}");
-                balloon(
-                    "winiri: screenshot copied",
-                    &format!("Could not save: {error}"),
-                );
+                if copied {
+                    // A failed disk write never loses the successful clipboard capture.
+                    warn!("Screenshot copied but not saved: {error:#}");
+                    balloon(
+                        "winiri: screenshot copied",
+                        &format!("Could not save: {error}"),
+                    );
+                } else {
+                    warn!("Screenshot neither copied nor saved: {error:#}");
+                }
                 emit(None);
                 return Err(error);
             }
@@ -206,12 +224,45 @@ fn save_image_inner(
     emit(saved.clone());
     balloon(
         "winiri: screenshot captured",
-        &saved
-            .as_ref()
-            .map(|p| format!("Copied to clipboard and saved to {p}"))
-            .unwrap_or_else(|| "Copied to clipboard".into()),
+        &match (&saved, copied) {
+            (Some(p), true) => format!("Copied to clipboard and saved to {p}"),
+            (Some(p), false) => format!("Saved to {p} (the clipboard was busy)"),
+            (None, _) => "Copied to clipboard".into(),
+        },
     );
     Ok(saved)
+}
+
+/// Write `png` to `path`, or to `path` with a ` (2)`, ` (3)`, ... suffix when a file is
+/// already there. Generated names have one-second precision, so two quick captures would
+/// otherwise silently replace each other.
+fn write_new(path: &Path, png: &[u8]) -> Result<PathBuf> {
+    use std::io::Write;
+    let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let ext = path.extension().map(|e| e.to_string_lossy().into_owned());
+    for n in 1u32..=1000 {
+        let candidate = if n == 1 {
+            path.to_path_buf()
+        } else {
+            let name = match &ext {
+                Some(ext) => format!("{stem} ({n}).{ext}"),
+                None => format!("{stem} ({n})"),
+            };
+            path.with_file_name(name)
+        };
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&candidate) {
+            Ok(mut file) => {
+                file.write_all(png)
+                    .with_context(|| format!("saving {}", candidate.display()))?;
+                return Ok(candidate);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => {
+                return Err(e).with_context(|| format!("saving {}", candidate.display()))
+            }
+        }
+    }
+    anyhow::bail!("no free file name next to {}", path.display())
 }
 
 pub fn focused_window(explicit_path: Option<&Path>) -> Result<Option<String>> {
