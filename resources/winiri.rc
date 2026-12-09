@@ -1,0 +1,44 @@
+// winiri Windows resource file, compiled and linked into winiri.exe and winiri-ctl.exe by build.rs.
+//
+// Icon 1 is the logo: Explorer, the taskbar and Alt+Tab take it from here, and the tray icon,
+// notifications and the quit dialog load it at run time (src/branding.rs).
+//
+// winiri_version.h is written by build.rs from the version in Cargo.toml.
+
+#include <winver.h>
+#include "winiri_version.h"
+
+1 ICON "winiri.ico"
+
+#define WINIRI_NAME "winiri"
+#define WINIRI_DESCRIPTION "A scrollable-tiling window manager for Windows"
+
+VS_VERSION_INFO VERSIONINFO
+    FILEVERSION WINIRI_VERSION
+    PRODUCTVERSION WINIRI_VERSION
+    FILEFLAGSMASK 0x3f
+    FILEFLAGS 0x0
+    FILEOS 0x40004
+    FILETYPE 0x1
+    FILESUBTYPE 0x0
+    BEGIN
+        BLOCK "StringFileInfo"
+        BEGIN
+            BLOCK "040904B0"
+            BEGIN
+                VALUE "CompanyName", "winiri developers"
+                VALUE "FileDescription", WINIRI_DESCRIPTION
+                VALUE "FileVersion", WINIRI_VERSION_STR
+                VALUE "InternalName", WINIRI_NAME
+                VALUE "LegalCopyright", "Copyright (c) winiri developers"
+                VALUE "ProductName", WINIRI_NAME
+                VALUE "ProductVersion", WINIRI_VERSION_STR
+                VALUE "Comments", "https://github.com/SINGH-RAJVEER/winiri"
+            END
+        END
+        BLOCK "VarFileInfo"
+        BEGIN
+            VALUE "Translation", 0x0409, 0x04B0
+        END
+    END
+END

@@ -1,0 +1,47 @@
+# Rust build artifacts
+/target
+**/*.rs.bk
+Cargo.lock.bak
+
+# Build logs and ad-hoc captures
+*.log
+*.stdout.log
+*.stderr.log
+winiri_log.txt
+winiri_err.txt
+workspace_tests.tmp
+
+# Editor / IDE
+.vscode/
+.idea/
+*.swp
+*~
+
+# OS
+Thumbs.db
+.DS_Store
+
+# Local user config (user-specific runtime config)
+config.kdl
+*.local.kdl
+
+# Misc throwaways
+test_position.rs
+empty.in
+.commit-msg.tmp
+
+# Unused local build helper (hardcodes one user's Windows SDK path)
+link.bat
+
+# Local scratch helpers (sync to the test laptop, evidence); never committed
+/.scratch/
+
+# Live-test output written inside a worktree (scripts/live-test.ps1 -Out .live)
+/.live/
+/.live[0-9]*/
+
+# Demo-video recording staging (scripts/demo/record-demo.ps1): raw takes, logs, frames
+/.demo/
+
+# winiri-shell has its own Cargo workspace and target directory
+/shell/target

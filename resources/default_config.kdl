@@ -1,0 +1,203 @@
+// vim: filetype=kdl
+// Winiri creates this file at %APPDATA%\winiri\config.kdl on first run.
+// Edit it to change settings. Winiri reloads it on save.
+// Run winiri-ctl validate-config to check syntax.
+// Mod is the Windows key. The binds below form the complete default keymap.
+// Add extend-defaults inside binds to fill unused chords with Winiri's built-in bindings.
+
+version "1.0"
+
+input {
+    mod-key "super"
+    keyboard {
+        repeat-rate 50
+        repeat-delay 300
+    }
+    focus-follows-mouse max-scroll-amount="0%"
+}
+
+gestures {
+    hot-corners {
+        off
+    }
+}
+
+animations {
+    horizontal-view-movement {
+        duration-ms 200
+        curve "ease-out-cubic"
+    }
+    workspace-switch { off; }
+    window-movement { off; }
+    window-resize { off; }
+    window-open { off; }
+    window-close { off; }
+    recent-windows-close { off; }
+}
+
+binds {
+    Mod+Shift+Slash { show-hotkey-overlay; }
+
+    Mod+T hotkey-overlay-title="Open a Terminal" { spawn-sh "start wt.exe || start powershell.exe"; }
+    Super+Space repeat=false hotkey-overlay-title="Start menu" { toggle-start-menu; }
+    Super+Return { spawn "rundll32.exe" "user32.dll,LockWorkStation"; }
+    Mod+E { spawn "explorer.exe"; }
+
+    XF86AudioRaiseVolume { volume-up; }
+    XF86AudioLowerVolume { volume-down; }
+    XF86AudioMute { toggle-volume-mute; }
+    // Mic mute and brightness are handled by Windows or the device software.
+
+    Mod+O repeat=false { toggle-overview; }
+
+    Mod+Q repeat=false { close-window; }
+
+    Mod+H     { focus-column-left; }
+    Mod+J     { focus-window-or-workspace-down; }
+    Mod+K     { focus-window-or-workspace-up; }
+    // Windows reserves Win+L for locking the session.
+    Mod+Right { focus-column-right; }
+
+    Mod+Shift+H     { move-column-left; }
+    Mod+Shift+J     { move-window-down-or-to-workspace-down; }
+    Mod+Shift+K     { move-window-up-or-to-workspace-up; }
+    Mod+Shift+L     { move-column-right; }
+
+    Mod+WheelScrollDown      cooldown-ms=50 { focus-workspace-down; }
+    Mod+WheelScrollUp        cooldown-ms=50 { focus-workspace-up; }
+    Mod+Ctrl+WheelScrollDown cooldown-ms=50 { move-column-to-workspace-down; }
+    Mod+Ctrl+WheelScrollUp   cooldown-ms=50 { move-column-to-workspace-up; }
+
+    Mod+WheelScrollRight      { focus-column-right; }
+    Mod+WheelScrollLeft       { focus-column-left; }
+    Mod+Ctrl+WheelScrollRight { move-column-right; }
+    Mod+Ctrl+WheelScrollLeft  { move-column-left; }
+
+    Mod+Shift+WheelScrollDown      { focus-column-right; }
+    Mod+Shift+WheelScrollUp        { focus-column-left; }
+    Mod+Ctrl+Shift+WheelScrollDown { move-column-right; }
+    Mod+Ctrl+Shift+WheelScrollUp   { move-column-left; }
+
+    Mod+1 { focus-workspace 1; }
+    Mod+2 { focus-workspace 2; }
+    Mod+3 { focus-workspace 3; }
+    Mod+4 { focus-workspace 4; }
+    Mod+5 { focus-workspace 5; }
+    Mod+6 { focus-workspace 6; }
+    Mod+7 { focus-workspace 7; }
+    Mod+8 { focus-workspace 8; }
+    Mod+9 { focus-workspace 9; }
+
+    Mod+Shift+1 { move-column-to-workspace 1; }
+    Mod+Shift+2 { move-column-to-workspace 2; }
+    Mod+Shift+3 { move-column-to-workspace 3; }
+    Mod+Shift+4 { move-column-to-workspace 4; }
+    Mod+Shift+5 { move-column-to-workspace 5; }
+    Mod+Shift+6 { move-column-to-workspace 6; }
+    Mod+Shift+7 { move-column-to-workspace 7; }
+    Mod+Shift+8 { move-column-to-workspace 8; }
+    Mod+Shift+9 { move-column-to-workspace 9; }
+
+    Mod+Tab { focus-workspace-previous; }
+
+    Mod+BracketLeft  { consume-or-expel-window-left; }
+    Mod+BracketRight { consume-or-expel-window-right; }
+
+    Mod+Comma  { consume-window-into-column; }
+    Mod+Period { expel-window-from-column; }
+
+    Mod+R { switch-preset-column-width; }
+    Mod+Shift+R { switch-preset-window-height; }
+    Mod+Ctrl+R { reset-window-height; }
+
+    Mod+F { maximize-column; }
+    Mod+Shift+F { fullscreen-window; }
+    Mod+Ctrl+F { expand-column-to-available-width; }
+
+    Mod+C { center-column; }
+    Mod+Ctrl+C { center-visible-columns; }
+
+    Mod+Minus { set-column-width "-10%"; }
+    Mod+Equal { set-column-width "+10%"; }
+
+    Mod+Shift+Minus { set-window-height "-10%"; }
+    Mod+Shift+Equal { set-window-height "+10%"; }
+
+    Mod+V       { toggle-window-floating; }
+    Mod+Shift+V { switch-focus-between-floating-and-tiling; }
+
+    Mod+W { toggle-column-tabbed-display; }
+
+    Ctrl+Shift+1 { screenshot; }
+    Ctrl+Shift+2 { screenshot-screen; }
+    Ctrl+Shift+3 { screenshot-window; }
+
+    Mod+Escape allow-inhibiting=false { toggle-keyboard-shortcuts-inhibit; }
+
+    Mod+Shift+E { quit; }
+    // Ctrl+Alt+Delete goes directly to the Windows security screen.
+
+    Mod+Shift+P { power-off-monitors; }
+}
+
+layout {
+    gaps 0
+
+    center-focused-column "on-overflow"
+
+    preset-column-widths {
+        proportion 0.5
+        proportion 0.33333
+        proportion 0.66667
+    }
+
+    default-column-width {
+        proportion 1.0
+    }
+
+    focus-ring {
+        off
+    }
+
+    border {
+        off
+    }
+}
+
+hotkey-overlay {
+    skip-at-startup
+}
+
+// winiri-shell: a status bar on every monitor (winiri-shell.exe, next to winiri.exe).
+// Winiri starts it, restarts it if it crashes, and stops it on exit.
+// Without a shell block the bar is off; `off` here turns it off too.
+shell {
+    on
+    // replace-taskbar        // hide the Windows taskbar while the bar runs
+    bar {
+        position "top"        // "top" or "bottom"
+        height 32             // 16 to 128 logical pixels
+        // autohide false     // keep the bar shown and reserve its space
+        // Modules: workspaces, title, media, network, bluetooth, volume, brightness,
+        // battery,
+        // keyboard-layout, clock, power. Click one for its panel (power: lock,
+        // sleep, sign out, restart, shut down). Media, Bluetooth and battery
+        // hide themselves when there is nothing to show. ("tray" is accepted and
+        // shown in a later release.)
+        left "workspaces"
+        center "clock"
+        right "media" "network" "bluetooth" "volume" "brightness" "battery" "power"
+    }
+    clock {
+        format "%a %d %b %H:%M"   // %H %M %S %I %p %a %A %d %b %B %m %Y %y %e %%
+    }
+    // osd { volume; brightness }   // the bar's own volume/brightness pop-ups
+    // notifications { replace-windows false }   // keep Windows' banners too
+}
+
+screenshot-path "~/Pictures/Screenshots/%Y-%m-%d %H-%M-%S.png"
+
+window-rule {
+    geometry-corner-radius 0
+    clip-to-geometry true
+}

@@ -1,0 +1,1876 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/SINGH-RAJVEER/winiri/raw/main/docs/IPC_SCHEMA.json",
+  "title": "winiri IPC protocol",
+  "description": "winiri IPC 1.3: adjacent-tagged IpcMessage/IpcEvent and external NiriRequest/NiriReply/NiriEvent dialects. One UTF-8 JSON value per line, multiple requests per connection. The per-user/session named pipe is \\\\.\\pipe\\winiri_control_<user>_<session>; WINIRI_PIPE overrides it. Unknown fields are generally ignored; unsupported variants and invalid fields return recoverable errors. Output actions validate strictly.",
+  "version": "1.3",
+  "$defs": {
+
+    "WindowInfoIpc": {
+      "type": "object",
+      "description": "Per-window data returned by window_opened events and window_list responses.",
+      "required": ["hwnd", "title", "class_name", "process_id", "x", "y", "width", "height"],
+      "properties": {
+        "hwnd":        { "type": "integer", "description": "Win32 HWND (decimal)." },
+        "title":       { "type": "string",  "description": "Window title." },
+        "class_name":  { "type": "string",  "description": "Win32 window class name." },
+        "process_id":  { "type": "integer", "minimum": 0, "description": "Owning process PID." },
+        "x":           { "type": "integer", "description": "Left edge in screen pixels." },
+        "y":           { "type": "integer", "description": "Top edge in screen pixels." },
+        "width":       { "type": "integer", "minimum": 0, "description": "Width in physical pixels." },
+        "height":      { "type": "integer", "minimum": 0, "description": "Height in physical pixels." }
+      }
+    },
+
+    "WorkspaceInfo": {
+      "type": "object",
+      "description": "Summary of one workspace.",
+      "required": ["name", "id", "window_count"],
+      "properties": {
+        "name":         { "type": "string",  "description": "Human-readable workspace name." },
+        "id":           { "type": "integer", "minimum": 0, "description": "Numeric workspace id." },
+        "window_count": { "type": "integer", "minimum": 0, "description": "Number of tiled windows." }
+      }
+    },
+
+    "WindowLayoutIpc": {
+      "type": "object",
+      "description": "Logical geometry before offscreen parking; sizes and offsets use output-scale logical pixels. window_size includes native Win32 decorations, not winiri's inset.",
+      "required": ["pos_in_scrolling_layout", "tile_size", "window_size", "tile_pos_in_workspace_view", "window_offset_in_tile"],
+      "properties": {
+        "pos_in_scrolling_layout": {
+          "oneOf": [
+            { "type": "null" },
+            { "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "integer", "minimum": 1 } }
+          ]
+        },
+        "tile_size": { "$ref": "#/$defs/LogicalPair" },
+        "window_size": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "integer", "minimum": 0 } },
+        "tile_pos_in_workspace_view": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/LogicalPair" }] },
+        "window_offset_in_tile": { "$ref": "#/$defs/LogicalPair" }
+      }
+    },
+    "LogicalPair": {
+      "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "number" }
+    },
+    "FocusTimestamp": {
+      "description": "Daemon-local monotonic duration since startup; null until managed-window focus is observed. Not wall time or comparable across restarts.",
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object", "required": ["secs", "nanos"],
+          "properties": {
+            "secs": { "type": "integer", "minimum": 0 },
+            "nanos": { "type": "integer", "minimum": 0, "maximum": 999999999 }
+          }
+        }
+      ]
+    },
+    "KeyboardLayoutsIpc": {
+      "type": "object", "required": ["names", "current_idx"],
+      "description": "Loaded layouts in OS order and foreground-thread index. Empty list uses index 0; names are localized when available, otherwise an honest HKL label.",
+      "properties": {
+        "names": { "type": "array", "items": { "type": "string" } },
+        "current_idx": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "OutputModeIpc": {
+      "type": "object", "required": ["width", "height", "refresh_rate", "is_preferred"],
+      "properties": {
+        "width": { "type": "integer", "minimum": 1 },
+        "height": { "type": "integer", "minimum": 1 },
+        "refresh_rate": { "type": "integer", "minimum": 1, "description": "Millihertz, preserving rational fractional rates." },
+        "is_preferred": { "type": "boolean" }
+      }
+    },
+    "LogicalOutputIpc": {
+      "type": "object", "required": ["x", "y", "width", "height", "scale", "transform"],
+      "properties": {
+        "x": { "type": "integer", "description": "Engine origin in Windows virtual-desktop coordinates." },
+        "y": { "type": "integer" },
+        "width": { "type": "integer", "minimum": 0, "description": "Output width divided by layout scale, rounded." },
+        "height": { "type": "integer", "minimum": 0 },
+        "scale": { "type": "number", "exclusiveMinimum": 0 },
+        "transform": { "enum": [null, "Normal", "90", "180", "270"] }
+      }
+    },
+    "OutputIpc": {
+      "type": "object",
+      "description": "Active Windows output. Unknown hardware fields (including VRR/max_bpc) are null; absent identity strings are empty.",
+      "required": ["name", "make", "model", "serial", "physical_size", "modes", "current_mode", "vrr_supported", "vrr_enabled", "max_bpc", "logical"],
+      "properties": {
+        "name": { "type": "string" },
+        "make": { "type": "string" },
+        "model": { "type": "string" },
+        "serial": { "type": "string" },
+        "physical_size": {
+          "oneOf": [
+            { "type": "null" },
+            { "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "integer", "minimum": 1 }, "description": "Width and height in millimetres." }
+          ]
+        },
+        "modes": { "type": "array", "items": { "$ref": "#/$defs/OutputModeIpc" } },
+        "current_mode": { "type": ["integer", "null"], "minimum": 0, "description": "Index into modes, or null when no current mode was reported." },
+        "vrr_supported": { "type": ["boolean", "null"] },
+        "vrr_enabled": { "type": ["boolean", "null"] },
+        "max_bpc": { "type": ["integer", "null"], "minimum": 0 },
+        "logical": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/LogicalOutputIpc" }] }
+      },
+      "examples": [{
+        "name": "DISPLAY1", "make": "", "model": "", "serial": "", "physical_size": null,
+        "modes": [{ "width": 1366, "height": 768, "refresh_rate": 59940, "is_preferred": true }],
+        "current_mode": 0, "vrr_supported": null, "vrr_enabled": null, "max_bpc": null,
+        "logical": { "x": 0, "y": 0, "width": 1366, "height": 768, "scale": 1.0, "transform": "Normal" }
+      }]
+    },
+    "OutputMap": { "type": "object", "additionalProperties": { "$ref": "#/$defs/OutputIpc" } },
+    "PickedColor": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object", "required": ["rgb"],
+          "description": "SDR desktop sRGB only; HDR conversion is not supported.",
+          "properties": { "rgb": { "type": "array", "minItems": 3, "maxItems": 3, "items": { "type": "number", "minimum": 0, "maximum": 1 } } }
+        }
+      ]
+    },
+    "OutputsResponse": { "type": "object", "required": ["outputs"], "properties": { "outputs": { "$ref": "#/$defs/OutputMap" } } },
+    "FocusedOutputResponse": { "type": "object", "required": ["focused_output"], "properties": { "focused_output": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/OutputIpc" }] } } },
+    "KeyboardLayoutsResponse": { "type": "object", "required": ["keyboard_layouts"], "properties": { "keyboard_layouts": { "$ref": "#/$defs/KeyboardLayoutsIpc" } } },
+    "PickWindowResponse": { "type": "object", "required": ["window"], "properties": { "window": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/WindowIpc" }] } } },
+    "PickColorResponse": { "type": "object", "required": ["color"], "properties": { "color": { "$ref": "#/$defs/PickedColor" } } },
+    "OutputResponse": { "type": "object", "required": ["output", "temporary"], "properties": { "output": { "type": "string" }, "temporary": { "const": true } } },
+
+    "WindowIpc": {
+      "type": "object",
+      "description": "A window as the event stream describes it: niri's Window, plus what winiri adds (class_name, output, is_fullscreen, is_maximized, is_minimized).",
+      "required": [
+        "id", "title", "app_id", "pid", "workspace_id", "is_focused", "is_floating", "is_urgent", "layout", "focus_timestamp",
+        "class_name", "output", "is_fullscreen", "is_maximized", "is_minimized"
+      ],
+      "properties": {
+        "id":           { "type": "integer", "minimum": 0, "description": "The window handle (HWND) as a number; what --id takes in run_action." },
+        "title":        { "type": ["string", "null"], "description": "The title; null while the window has none." },
+        "app_id":       { "type": ["string", "null"], "description": "File name of the window's program (WindowsTerminal.exe); null when it cannot be read." },
+        "pid":          { "type": ["integer", "null"], "minimum": 0 },
+        "workspace_id": { "type": ["integer", "null"], "minimum": 0, "description": "The workspace the window is on (WorkspaceIpc.id)." },
+        "is_focused":   { "type": "boolean", "description": "The window has the keyboard focus." },
+        "is_floating":  { "type": "boolean" },
+        "is_urgent":    { "type": "boolean" },
+        "layout":       { "$ref": "#/$defs/WindowLayoutIpc" },
+        "focus_timestamp": { "$ref": "#/$defs/FocusTimestamp" },
+        "class_name":   { "type": "string", "description": "Win32 window class." },
+        "output":       { "type": ["string", "null"], "description": "Device name of the monitor the window is on (\\\\.\\DISPLAY1)." },
+        "is_fullscreen": { "type": "boolean" },
+        "is_maximized":  { "type": "boolean", "description": "Maximized to the edges of the work area (niri maximize-window-to-edges)." },
+        "is_minimized":  { "type": "boolean" }
+      }
+    },
+
+    "WorkspaceIpc": {
+      "type": "object",
+      "description": "A workspace as the event stream describes it: niri's Workspace.",
+      "required": ["id", "idx", "name", "output", "is_urgent", "is_active", "is_focused", "active_window_id"],
+      "properties": {
+        "id":        { "type": "integer", "minimum": 0, "maximum": 9007199254740991, "description": "Unique among all workspaces of all monitors, stable while the workspace exists, small enough for a JavaScript number." },
+        "idx":       { "type": "integer", "minimum": 1, "description": "Number of the workspace on its monitor, counted from 1 at the top: what focus-workspace 2 means." },
+        "name":      { "type": ["string", "null"] },
+        "output":    { "type": ["string", "null"], "description": "Device name of the monitor the workspace is on." },
+        "is_urgent": { "type": "boolean" },
+        "is_active": { "type": "boolean", "description": "The active workspace of its monitor." },
+        "is_focused": { "type": "boolean", "description": "The active workspace of the focused monitor." },
+        "active_window_id": { "type": ["integer", "null"], "minimum": 0 }
+      }
+    },
+
+    "MonitorInfo": {
+      "type": "object",
+      "description": "Per-monitor diagnostics returned by monitor_list.",
+      "required": [
+        "output_id", "bounds_x", "bounds_y", "bounds_width", "bounds_height",
+        "work_area_x", "work_area_y", "work_area_width", "work_area_height",
+        "scale_factor", "active_workspace", "window_count", "focused"
+      ],
+      "properties": {
+        "output_id":         { "type": "integer", "description": "Deterministic 64-bit name hash (OutputId)." },
+        "name":              { "type": "string",  "description": "Windows device name of the monitor (\\\\.\\DISPLAY1), as open-on-output names it; empty when the engine was not told." },
+        "bounds_x":          { "type": "integer", "description": "Left edge of physical screen rect." },
+        "bounds_y":          { "type": "integer", "description": "Top edge of physical screen rect." },
+        "bounds_width":      { "type": "integer", "minimum": 0 },
+        "bounds_height":     { "type": "integer", "minimum": 0 },
+        "work_area_x":       { "type": "integer" },
+        "work_area_y":       { "type": "integer" },
+        "work_area_width":   { "type": "integer", "minimum": 0 },
+        "work_area_height":  { "type": "integer", "minimum": 0 },
+        "scale_factor":      { "type": "number",  "description": "DPI scale (1.0 = 96 DPI, 1.5 = 144 DPI, 2.0 = 192 DPI)." },
+        "active_workspace":  { "type": "integer", "description": "Active workspace id on this monitor." },
+        "window_count":      { "type": "integer", "minimum": 0 },
+        "focused":           { "type": "boolean", "description": "True for the focused output (where new windows go)." }
+      }
+    },
+
+    "BindingInfo": {
+      "type": "object",
+      "description": "One registered hotkey binding (list_bindings / get_bindings).",
+      "required": ["id", "modifiers", "vk_code", "action", "chord"],
+      "properties": {
+        "id":        { "type": "integer", "description": "Win32 hotkey id from RegisterHotKey." },
+        "modifiers": { "type": "integer", "description": "Win32 modifier bitmask: 1=Alt, 2=Ctrl, 4=Shift, 8=Win." },
+        "vk_code":   { "type": "integer", "description": "Win32 virtual key code (e.g. 0x20 = Space)." },
+        "action":    { "type": "string",  "description": "Debug-formatted Action enum variant." },
+        "chord":     { "type": "string",  "description": "Human-readable chord, e.g. \"Ctrl+Alt+Space\"." }
+      }
+    },
+
+    "SuccessResponse": {
+      "type": "object",
+      "description": "Generic success response with no result payload.",
+      "required": ["success"],
+      "properties": {
+        "schema_version": { "type": "string" },
+        "success": { "const": true },
+        "result":  {}
+      }
+    },
+
+    "WorkspacesResponse": {
+      "type": "object",
+      "description": "The result of the workspaces request: the workspaces of every monitor, in niri's shape.",
+      "required": ["workspaces"],
+      "properties": {
+        "workspaces": { "type": "array", "items": { "$ref": "#/$defs/WorkspaceIpc" } }
+      }
+    },
+
+    "WindowsResponse": {
+      "type": "object",
+      "description": "The result of the windows request: every window winiri manages, in niri's shape.",
+      "required": ["windows"],
+      "properties": {
+        "windows": { "type": "array", "items": { "$ref": "#/$defs/WindowIpc" } }
+      }
+    },
+
+    "FocusedWindowResponse": {
+      "type": "object",
+      "description": "The result of the focused_window request: the focused window, or null when no managed window has the focus.",
+      "required": ["focused_window"],
+      "properties": {
+        "focused_window": {
+          "oneOf": [
+            { "type": "null" },
+            { "$ref": "#/$defs/WindowIpc" }
+          ]
+        }
+      }
+    },
+
+    "OverviewStateResponse": {
+      "type": "object",
+      "description": "The result of the overview_state request.",
+      "required": ["is_open"],
+      "properties": {
+        "is_open": { "type": "boolean", "description": "True while the overview is open." }
+      }
+    },
+
+    "VersionResponse": {
+      "type": "object",
+      "description": "The result of the version request: the version of the running daemon.",
+      "required": ["version"],
+      "properties": {
+        "version": { "type": "string", "description": "The crate version, and the commit it was built from when there is one." }
+      }
+    },
+
+    "ErrorResponse": {
+      "type": "object",
+      "description": "Error response returned when the daemon cannot fulfil a request.",
+      "required": ["success", "error"],
+      "properties": {
+        "schema_version": { "type": "string" },
+        "success": { "const": false },
+        "error":   { "type": "string", "description": "Human-readable error description." }
+      }
+    },
+
+    "IpcResponse": {
+      "description": "Top-level response wrapper for all one-shot requests.",
+      "oneOf": [
+        { "$ref": "#/$defs/SuccessResponse" },
+        { "$ref": "#/$defs/ErrorResponse" }
+      ]
+    },
+
+    "ColumnWidthPreset": {
+      "type": "string",
+      "enum": ["1/4", "1/3", "1/2", "2/3", "3/4", "full", "cycle", "quarter", "third", "half", "two-thirds", "three-quarters", "100"],
+      "description": "Column width preset for set_column_width. Aliases: quarter=1/4, third=1/3, half=1/2, etc."
+    },
+
+    "WorkspaceLayoutMode": {
+      "type": "string",
+      "enum": ["scrolling", "bstack", "spiral"],
+      "description": "Layout algorithm for a workspace."
+    },
+
+    "MonitorDirection": {
+      "type": "string",
+      "enum": ["left", "right"],
+      "description": "Direction to an adjacent monitor."
+    },
+
+    "PositionChange": {
+      "description": "Logical-pixel or percentage-point position change. SetFixed is relative to the working-area origin; proportions use the full working-area dimension (50 means 50%). Signed CLI values adjust. Proportional results clamp to 0..10000 before visibility clamping.",
+      "type": "object", "minProperties": 1, "maxProperties": 1,
+      "additionalProperties": false,
+      "properties": {
+        "SetFixed": { "type": "number" },
+        "SetProportion": { "type": "number" },
+        "AdjustFixed": { "type": "number" },
+        "AdjustProportion": { "type": "number" }
+      }
+    },
+    "MoveFloatingWindow": {
+      "description": "IPC/CLI-only positioning. Omitted axes mean AdjustFixed(0). Floating targets retain 10..75 logical pixels of partial visibility; tiled targets update stored floating position and require both axes absolute unless stored/default position exists. Does not focus or switch workspace. An active move blocks implicit or matching targets, permitting other explicit IDs.",
+      "type": "object",
+      "properties": {
+        "id": { "type": ["integer", "null"], "minimum": 0, "description": "Managed window HWND; null or omitted selects the focused window." },
+        "x": { "$ref": "#/$defs/PositionChange", "default": { "AdjustFixed": 0.0 } },
+        "y": { "$ref": "#/$defs/PositionChange", "default": { "AdjustFixed": 0.0 } }
+      }
+    },
+    "WorkspaceReferenceArg": {
+      "description": "Typed JSON workspace reference. Id is lossless u64 and resolves current WorkspaceIpc.id globally, following the workspace object through rename, reorder and monitor relocation. Valid absent IDs are handled no-ops without fallback, mutation or focus; invalid typed IDs return Err. Index is an output-local visible position; Name is a global string name, including numeric strings. CLI/KDL retain index/name syntax and expose no Id spelling.",
+      "type": "object", "minProperties": 1, "maxProperties": 1,
+      "additionalProperties": false,
+      "properties": {
+        "Id": { "type": "integer", "minimum": 0, "maximum": 18446744073709551615, "description": "Unsigned 64-bit JSON integer; clients must preserve exact integer precision. Strings, negative, fractional and overflowing values are errors. Runtime serde also rejects float encodings such as 42.0; JSON Schema's mathematical integer semantics cannot enforce that lexical restriction." },
+        "Index": { "type": "integer", "minimum": 0, "maximum": 255 },
+        "Name": { "type": "string" }
+      }
+    },
+    "NullableWorkspaceReferenceArg": {
+      "description": "Omitted or null selects the focused workspace; otherwise the explicit typed reference selects the workspace.",
+      "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/WorkspaceReferenceArg" }]
+    },
+    "FocusWorkspace": {
+      "type": "object", "required": ["reference"],
+      "properties": { "reference": { "$ref": "#/$defs/WorkspaceReferenceArg" } }
+    },
+    "MoveWindowToWorkspace": {
+      "type": "object", "required": ["reference"],
+      "description": "Move a window to a typed workspace reference. Index is local to the window's output; Id and Name are global. focus=false does not follow the transferred window to its destination. Unknown valid workspace IDs are handled without mutation or focus.",
+      "properties": {
+        "reference": { "$ref": "#/$defs/WorkspaceReferenceArg" },
+        "window_id": { "type": ["integer", "null"], "minimum": 0, "maximum": 18446744073709551615, "description": "Managed window HWND; omitted/null selects the focused window. Explicit handles must fit the native handle range." },
+        "id": { "type": ["integer", "null"], "minimum": 0, "maximum": 18446744073709551615, "description": "Alias for window_id; send only one spelling." },
+        "focus": { "type": "boolean", "default": true }
+      },
+      "not": { "required": ["window_id", "id"] }
+    },
+    "MoveColumnToWorkspace": {
+      "type": "object", "required": ["reference"],
+      "properties": {
+        "reference": { "$ref": "#/$defs/WorkspaceReferenceArg" },
+        "focus": { "type": "boolean", "default": true }
+      }
+    },
+    "MoveWorkspaceToIndex": {
+      "type": "object", "required": ["index"],
+      "properties": {
+        "index": { "type": "integer", "minimum": 0, "description": "Destination visible position; clamps to the finite workspace stack and must fit the daemon's usize." },
+        "reference": { "$ref": "#/$defs/NullableWorkspaceReferenceArg" }
+      }
+    },
+    "SetWorkspaceName": {
+      "type": "object", "required": ["name"],
+      "properties": {
+        "name": { "type": "string" },
+        "workspace": { "$ref": "#/$defs/NullableWorkspaceReferenceArg" }
+      }
+    },
+    "UnsetWorkspaceName": {
+      "type": "object",
+      "properties": { "reference": { "$ref": "#/$defs/NullableWorkspaceReferenceArg" } }
+    },
+    "MoveWorkspaceToMonitor": {
+      "type": "object", "required": ["output"],
+      "properties": {
+        "output": { "type": "string" },
+        "reference": { "$ref": "#/$defs/NullableWorkspaceReferenceArg" }
+      }
+    },
+    "WorkspaceIpcAction": {
+      "description": "Lossless transport for the seven typed workspace actions. Payloads tolerate unknown future fields; required and optional known fields retain their declared JSON types.",
+      "type": "object", "minProperties": 1, "maxProperties": 1,
+      "additionalProperties": false,
+      "properties": {
+        "FocusWorkspace": { "$ref": "#/$defs/FocusWorkspace" },
+        "MoveWindowToWorkspace": { "$ref": "#/$defs/MoveWindowToWorkspace" },
+        "MoveColumnToWorkspace": { "$ref": "#/$defs/MoveColumnToWorkspace" },
+        "MoveWorkspaceToIndex": { "$ref": "#/$defs/MoveWorkspaceToIndex" },
+        "SetWorkspaceName": { "$ref": "#/$defs/SetWorkspaceName" },
+        "UnsetWorkspaceName": { "$ref": "#/$defs/UnsetWorkspaceName" },
+        "MoveWorkspaceToMonitor": { "$ref": "#/$defs/MoveWorkspaceToMonitor" }
+      }
+    },
+    "IpcSizeChange": {
+      "description": "Typed size change for SetColumnWidth, SetWindowWidth and SetWindowHeight. Fixed values are signed i32 logical pixels; proportions are finite percentage points (50 means 50%, 0.1 means 0.1%). The engine rounds proportions to 0.001 percentage points and saturates the resulting thousandths to signed i32 before layout constraints apply. Negative and zero values retain their Set/Adjust kind; layout constraints may clamp the resulting allocation. Runtime serde rejects float-encoded Fixed values such as 160.0; JSON Schema's mathematical integer semantics cannot enforce that lexical restriction.",
+      "type": "object", "minProperties": 1, "maxProperties": 1,
+      "additionalProperties": false,
+      "properties": {
+        "SetFixed": { "type": "integer", "minimum": -2147483648, "maximum": 2147483647 },
+        "AdjustFixed": { "type": "integer", "minimum": -2147483648, "maximum": 2147483647 },
+        "SetProportion": { "type": "number" },
+        "AdjustProportion": { "type": "number" }
+      }
+    },
+    "TypedSizeActionFields": {
+      "description": "Required typed change; optional id/window_id selects a managed window, omitted/null means focused window. SetWindowWidth and SetWindowHeight target directly without focusing; Winiri's optional ID extension on SetColumnWidth retains legacy focus-before-action behavior. Unknown future fields are tolerated. focus=false is unsupported.",
+      "type": "object", "required": ["change"],
+      "properties": {
+        "change": { "$ref": "#/$defs/IpcSizeChange" },
+        "id": { "type": ["integer", "null"], "minimum": 1, "maximum": 18446744073709551615, "description": "Positive managed HWND fitting the daemon's native handle range." },
+        "window_id": { "type": ["integer", "null"], "minimum": 1, "maximum": 18446744073709551615, "description": "Alias for id; send only one spelling." }
+      },
+      "not": { "required": ["id", "window_id"] }
+    },
+    "SizeIpcAction": {
+      "type": "object", "minProperties": 1, "maxProperties": 1,
+      "additionalProperties": false,
+      "properties": {
+        "SetColumnWidth": { "$ref": "#/$defs/TypedSizeActionFields" },
+        "SetWindowWidth": { "$ref": "#/$defs/TypedSizeActionFields" },
+        "SetWindowHeight": { "$ref": "#/$defs/TypedSizeActionFields" }
+      }
+    },
+    "NiriAction": {
+      "oneOf": [
+        { "type": "string" },
+        {
+          "type": "object", "minProperties": 1, "maxProperties": 1,
+          "properties": {
+            "MoveFloatingWindow": { "$ref": "#/$defs/MoveFloatingWindow" },
+            "SetColumnWidth": { "$ref": "#/$defs/TypedSizeActionFields" },
+            "SetWindowWidth": { "$ref": "#/$defs/TypedSizeActionFields" },
+            "SetWindowHeight": { "$ref": "#/$defs/TypedSizeActionFields" },
+            "FocusWorkspace": { "$ref": "#/$defs/FocusWorkspace" },
+            "MoveWindowToWorkspace": { "$ref": "#/$defs/MoveWindowToWorkspace" },
+            "MoveColumnToWorkspace": { "$ref": "#/$defs/MoveColumnToWorkspace" },
+            "MoveWorkspaceToIndex": { "$ref": "#/$defs/MoveWorkspaceToIndex" },
+            "SetWorkspaceName": { "$ref": "#/$defs/SetWorkspaceName" },
+            "UnsetWorkspaceName": { "$ref": "#/$defs/UnsetWorkspaceName" },
+            "MoveWorkspaceToMonitor": { "$ref": "#/$defs/MoveWorkspaceToMonitor" }
+          }
+        }
+      ]
+    },
+    "NiriRequest": {
+      "description": "Externally tagged requests; supported typed Action and Output variants use PascalCase. Unknown requests receive Err without disconnecting.",
+      "oneOf": [
+        { "type": "string", "enum": ["Version", "Outputs", "Workspaces", "Windows", "KeyboardLayouts", "FocusedOutput", "FocusedWindow", "PickWindow", "PickColor", "EventStream", "ReturnError", "OverviewState"] },
+        { "type": "object", "minProperties": 1, "maxProperties": 1, "properties": { "Action": { "$ref": "#/$defs/NiriAction" }, "Output": {"type": "object"}, "ShellClaims": { "$ref": "#/$defs/ShellClaims", "description": "winiri extension in this envelope (winiri-shell's command connection), not a niri request: the same as the shell_claims request. Answered {\"Ok\":\"Handled\"}." } }, "additionalProperties": false }
+      ],
+      "examples": [
+        "Outputs", "FocusedOutput", "KeyboardLayouts", "PickWindow", "PickColor", "ReturnError", "EventStream",
+        { "Action": { "SetColumnWidth": { "change": { "AdjustProportion": 0.1 }, "id": 42 } } },
+        { "Action": { "MoveFloatingWindow": { "id": 42, "x": { "SetProportion": 50.0 } } } },
+        { "Output": { "output": "DISPLAY1", "action": { "Scale": { "scale": 1.25 } } } },
+        { "ShellClaims": { "claims": ["volume-keys", "quick-settings", "taskbar-keys", "launcher"] } }
+      ]
+    },
+    "NiriReply": {
+      "oneOf": [
+        { "type": "object", "required": ["Ok"], "properties": {"Ok": { "$ref": "#/$defs/NiriResponse" }}, "additionalProperties": false },
+        { "type": "object", "required": ["Err"], "properties": {"Err": {"type": "string"}}, "additionalProperties": false }
+      ],
+      "examples": [
+        { "Ok": { "KeyboardLayouts": { "names": ["US"], "current_idx": 0 } } },
+        { "Ok": { "PickedWindow": null } },
+        { "Ok": { "PickedColor": { "rgb": [1.0, 0.5, 0.0] } } },
+        { "Ok": { "OutputConfigChanged": "Applied" } },
+        { "Err": "example error requested by ReturnError" }
+      ]
+    },
+    "NiriResponse": {
+      "oneOf": [
+        { "const": "Handled" },
+        {
+          "type": "object", "minProperties": 1, "maxProperties": 1, "additionalProperties": false,
+          "properties": {
+            "Version": { "type": "string" },
+            "Windows": { "type": "array", "items": { "$ref": "#/$defs/WindowIpc" } },
+            "Workspaces": { "type": "array", "items": { "$ref": "#/$defs/WorkspaceIpc" } },
+            "FocusedWindow": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/WindowIpc" }] },
+            "Outputs": { "$ref": "#/$defs/OutputMap" },
+            "FocusedOutput": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/OutputIpc" }] },
+            "KeyboardLayouts": { "$ref": "#/$defs/KeyboardLayoutsIpc" },
+            "OverviewState": { "$ref": "#/$defs/OverviewStateResponse" },
+            "PickedWindow": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/WindowIpc" }] },
+            "PickedColor": { "$ref": "#/$defs/PickedColor" },
+            "OutputConfigChanged": { "const": "Applied" }
+          }
+        }
+      ]
+    },
+    "NiriEvent": {
+      "description": "External event names; data has the corresponding IpcEvent data shape (including additive winiri window fields). Winiri-only variants are omitted.",
+      "type": "object", "minProperties": 1, "maxProperties": 1,
+      "propertyNames": {
+        "enum": ["WorkspacesChanged", "WorkspaceUrgencyChanged", "WorkspaceActivated", "WorkspaceActiveWindowChanged", "WindowsChanged", "WindowOpenedOrChanged", "WindowClosed", "WindowFocusChanged", "WindowFocusTimestampChanged", "WindowUrgencyChanged", "WindowLayoutsChanged", "KeyboardLayoutsChanged", "KeyboardLayoutSwitched", "OverviewOpenedOrClosed", "ConfigLoaded", "ScreenshotCaptured"]
+      },
+      "additionalProperties": { "type": "object" },
+      "examples": [
+        { "WindowFocusTimestampChanged": { "id": 42, "focus_timestamp": { "secs": 1, "nanos": 234 } } },
+        { "KeyboardLayoutsChanged": { "keyboard_layouts": { "names": ["US", "Dvorak"], "current_idx": 0 } } },
+        { "KeyboardLayoutSwitched": { "idx": 1 } },
+        { "WindowLayoutsChanged": { "changes": [[42, { "pos_in_scrolling_layout": [1, 1], "tile_size": [640.0, 704.0], "window_size": [638, 702], "tile_pos_in_workspace_view": [12.0, 12.0], "window_offset_in_tile": [1.0, 1.0] }]] } }
+      ]
+    },
+
+    "IpcMessage": {
+      "description": "Any request sent from a client to the winiri daemon.",
+      "oneOf": [
+        {
+          "type": "object", "required": ["type", "data"],
+          "properties": {
+            "type": { "const": "size_action" },
+            "data": {
+              "type": "object", "required": ["action"],
+              "properties": { "action": { "$ref": "#/$defs/SizeIpcAction" } }
+            }
+          }
+        },
+        {
+          "type": "object", "required": ["type", "data"],
+          "properties": {
+            "type": { "const": "workspace_action" },
+            "data": {
+              "type": "object", "required": ["action"],
+              "properties": { "action": { "$ref": "#/$defs/WorkspaceIpcAction" } }
+            }
+          }
+        },
+        {
+          "type": "object", "required": ["type", "data"],
+          "properties": {
+            "type": { "const": "move_floating_window" },
+            "data": { "$ref": "#/$defs/MoveFloatingWindow" }
+          }
+        },
+        {"type":"object","required":["type"],"properties":{"type":{"const":"outputs"}}},
+        {"type":"object","required":["type"],"properties":{"type":{"const":"focused_output"}}},
+        {"type":"object","required":["type"],"properties":{"type":{"const":"keyboard_layouts"}}},
+        {"type":"object","required":["type"],"properties":{"type":{"const":"pick_window"}}},
+        {"type":"object","required":["type"],"properties":{"type":{"const":"pick_color"}}},
+        {"type":"object","required":["type","data"],"properties":{"type":{"const":"output"},"data":{"type":"object","required":["output","action"],"properties":{"output":{"type":"string"},"action":{"type":["object","string"]}}}}},
+
+        {"type":"object","required":["type"],"properties":{"type":{"const":"return_error"}}},
+        {
+          "description": "Read-only pre-show placement preview for a hidden Win32 window.",
+          "type": "object",
+          "required": ["type"],
+          "properties": {
+            "type": { "const": "preview_window_placement" },
+            "window_hwnd": { "type": "integer" },
+            "data": {
+              "type": "object",
+              "required": ["window_hwnd"],
+              "properties": { "window_hwnd": { "type": "integer" } }
+            }
+          },
+          "anyOf": [{ "required": ["window_hwnd"] }, { "required": ["data"] }]
+        },
+
+        {
+          "description": "Force a window into the tiling layout. Un-floats it if floating. Optionally moves it to the named workspace.",
+          "type": "object",
+          "required": ["type"],
+          "properties": {
+            "type": { "const": "tile_request" },
+            "data": {
+              "type": "object",
+              "required": ["window_hwnd"],
+              "properties": {
+                "window_hwnd":       { "type": "integer", "description": "Win32 HWND (decimal)." },
+                "target_workspace":  { "type": ["string", "null"], "description": "Workspace name to move to, or null." }
+              }
+            }
+          }
+        },
+
+        {
+          "description": "Move a window to an absolute screen position.",
+          "type": "object",
+          "required": ["type", "data"],
+          "properties": {
+            "type": { "const": "window_move" },
+            "data": {
+              "type": "object",
+              "required": ["window_hwnd", "x", "y"],
+              "properties": {
+                "window_hwnd": { "type": "integer" },
+                "x":           { "type": "integer" },
+                "y":           { "type": "integer" }
+              }
+            }
+          }
+        },
+
+        {
+          "description": "Resize a window to explicit pixel dimensions.",
+          "type": "object",
+          "required": ["type", "data"],
+          "properties": {
+            "type": { "const": "window_resize" },
+            "data": {
+              "type": "object",
+              "required": ["window_hwnd", "width", "height"],
+              "properties": {
+                "window_hwnd": { "type": "integer" },
+                "width":       { "type": "integer", "minimum": 0 },
+                "height":      { "type": "integer", "minimum": 0 }
+              }
+            }
+          }
+        },
+
+        {
+          "description": "List all windows currently tracked by the engine.",
+          "type": "object",
+          "required": ["type"],
+          "properties": {
+            "type": { "const": "window_list" }
+          }
+        },
+
+        {
+          "description": "Find a tracked window by title substring.",
+          "type": "object",
+          "required": ["type", "data"],
+          "properties": {
+            "type": { "const": "window_find" },
+            "data": {
+              "type": "object",
+              "required": ["query"],
+              "properties": {
+                "query": { "type": "string" }
+              }
+            }
+          }
+        },
+
+        {
+          "description": "Set keyboard focus to a specific HWND.",
+          "type": "object",
+          "required": ["type", "data"],
+          "properties": {
+            "type": { "const": "focus_window" },
+            "data": {
+              "type": "object",
+              "required": ["window_hwnd"],
+              "properties": {
+                "window_hwnd": { "type": "integer" }
+              }
+            }
+          }
+        },
+
+        {
+          "description": "Send WM_CLOSE to a window.",
+          "type": "object",
+          "required": ["type", "data"],
+          "properties": {
+            "type": { "const": "close_window" },
+            "data": {
+              "type": "object",
+              "required": ["window_hwnd"],
+              "properties": {
+                "window_hwnd": { "type": "integer" }
+              }
+            }
+          }
+        },
+
+        {
+          "description": "Float a window (remove from tiling layout).",
+          "type": "object",
+          "required": ["type", "data"],
+          "properties": {
+            "type": { "const": "window_float" },
+            "data": {
+              "type": "object",
+              "required": ["window_hwnd"],
+              "properties": {
+                "window_hwnd": { "type": "integer" }
+              }
+            }
+          }
+        },
+
+        {
+          "description": "Return a floating window to the tiling layout.",
+          "type": "object",
+          "required": ["type", "data"],
+          "properties": {
+            "type": { "const": "window_unfloat" },
+            "data": {
+              "type": "object",
+              "required": ["window_hwnd"],
+              "properties": {
+                "window_hwnd": { "type": "integer" }
+              }
+            }
+          }
+        },
+
+        {
+          "description": "Move a specific window (by HWND) to a workspace.",
+          "type": "object",
+          "required": ["type", "data"],
+          "properties": {
+            "type": { "const": "window_move_to_workspace" },
+            "data": {
+              "type": "object",
+              "required": ["window_hwnd", "workspace_id"],
+              "properties": {
+                "window_hwnd":  { "type": "integer" },
+                "workspace_id": { "type": "integer" }
+              }
+            }
+          }
+        },
+
+        {
+          "description": "List workspaces (one per active monitor).",
+          "type": "object",
+          "required": ["type"],
+          "properties": {
+            "type": { "const": "workspace_list" }
+          }
+        },
+
+        {
+          "description": "Create a new workspace.",
+          "type": "object",
+          "required": ["type"],
+          "properties": {
+            "type": { "const": "workspace_create" },
+            "data": {
+              "type": "object",
+              "properties": {
+                "id": { "type": ["integer", "null"], "description": "Requested id; null = auto-assign." }
+              }
+            }
+          }
+        },
+
+        {
+          "description": "Delete a workspace by id.",
+          "type": "object",
+          "required": ["type", "data"],
+          "properties": {
+            "type": { "const": "workspace_delete" },
+            "data": {
+              "type": "object",
+              "required": ["id"],
+              "properties": {
+                "id": { "type": "integer" }
+              }
+            }
+          }
+        },
+
+        {
+          "description": "Switch the focused monitor to a workspace by id.",
+          "type": "object",
+          "required": ["type", "data"],
+          "properties": {
+            "type": { "const": "switch_workspace" },
+            "data": {
+              "type": "object",
+              "required": ["id"],
+              "properties": {
+                "id": { "type": "integer", "description": "Target workspace id (1-9 typical)." }
+              }
+            }
+          }
+        },
+
+        {
+          "description": "List saved layout presets.",
+          "type": "object",
+          "required": ["type"],
+          "properties": { "type": { "const": "preset_list" } }
+        },
+
+        {
+          "description": "Save the current layout as a named preset.",
+          "type": "object",
+          "required": ["type", "data"],
+          "properties": {
+            "type": { "const": "preset_save" },
+            "data": {
+              "type": "object",
+              "required": ["name"],
+              "properties": { "name": { "type": "string" } }
+            }
+          }
+        },
+
+        {
+          "description": "Apply a saved preset.",
+          "type": "object",
+          "required": ["type", "data"],
+          "properties": {
+            "type": { "const": "preset_load" },
+            "data": {
+              "type": "object",
+              "required": ["name"],
+              "properties": { "name": { "type": "string" } }
+            }
+          }
+        },
+
+        {
+          "description": "Delete a saved preset.",
+          "type": "object",
+          "required": ["type", "data"],
+          "properties": {
+            "type": { "const": "preset_delete" },
+            "data": {
+              "type": "object",
+              "required": ["name"],
+              "properties": { "name": { "type": "string" } }
+            }
+          }
+        },
+
+        {
+          "description": "Export the current layout as JSON.",
+          "type": "object",
+          "required": ["type"],
+          "properties": { "type": { "const": "layout_export" } }
+        },
+
+        {
+          "description": "Move the focused window to a workspace by id.",
+          "type": "object",
+          "required": ["type", "data"],
+          "properties": {
+            "type": { "const": "move_window_to_workspace" },
+            "data": {
+              "type": "object",
+              "required": ["workspace_id"],
+              "properties": { "workspace_id": { "type": "integer" } }
+            }
+          }
+        },
+
+        {
+          "description": "Move the focused window to the monitor in the given direction.",
+          "type": "object",
+          "required": ["type", "data"],
+          "properties": {
+            "type": { "const": "move_window_to_monitor" },
+            "data": {
+              "type": "object",
+              "required": ["direction"],
+              "properties": { "direction": { "$ref": "#/$defs/MonitorDirection" } }
+            }
+          }
+        },
+
+        {
+          "description": "Center the focused column on screen.",
+          "type": "object",
+          "required": ["type"],
+          "properties": { "type": { "const": "center_column" } }
+        },
+
+        {
+          "description": "Set the focused column to a width preset.",
+          "type": "object",
+          "required": ["type", "data"],
+          "properties": {
+            "type": { "const": "set_column_width" },
+            "data": {
+              "type": "object",
+              "required": ["preset"],
+              "properties": { "preset": { "$ref": "#/$defs/ColumnWidthPreset" } }
+            }
+          }
+        },
+
+        {
+          "description": "Resize the focused column by a pixel delta (positive = wider).",
+          "type": "object",
+          "required": ["type", "data"],
+          "properties": {
+            "type": { "const": "resize_column" },
+            "data": {
+              "type": "object",
+              "required": ["delta_px"],
+              "properties": { "delta_px": { "type": "integer" } }
+            }
+          }
+        },
+
+        {
+          "description": "Switch to the next workspace on the focused monitor (wraps).",
+          "type": "object",
+          "required": ["type"],
+          "properties": { "type": { "const": "focus_workspace_next" } }
+        },
+
+        {
+          "description": "Switch to the previous workspace on the focused monitor (wraps).",
+          "type": "object",
+          "required": ["type"],
+          "properties": { "type": { "const": "focus_workspace_previous" } }
+        },
+
+        {
+          "description": "Spawn an external process.",
+          "type": "object",
+          "required": ["type", "data"],
+          "properties": {
+            "type": { "const": "spawn_command" },
+            "data": {
+              "type": "object",
+              "required": ["command"],
+              "properties": {
+                "command": { "type": "string", "description": "The program, or (when args is empty) a whole command line split with the Windows quoting rules." },
+                "args": { "type": "array", "items": { "type": "string" }, "description": "Arguments, each passed through intact. Optional." }
+              }
+            }
+          }
+        },
+
+        {
+          "description": "Run any action by its niri name, as if its key were pressed (also accepted with type \"action\" and the name under \"action\").",
+          "type": "object",
+          "required": ["type", "data"],
+          "properties": {
+            "type": { "enum": ["run_action", "action"] },
+            "data": {
+              "type": "object",
+              "anyOf": [ { "required": ["name"] }, { "required": ["action"] } ],
+              "properties": {
+                "name": { "type": "string", "description": "Action name, e.g. focus-column-left." },
+                "action": { "type": "string", "description": "Alias of name." },
+                "args": {
+                  "type": "array",
+                  "items": { "type": ["string", "number", "boolean"] },
+                  "description": "The words after the action name in a binds line; a number or a boolean stands for its text. niri's --id <hwnd> (or --window-id) names the window to act on. Optional."
+                },
+                "quoted": {
+                  "type": "array",
+                  "items": { "type": "boolean" },
+                  "description": "quoted[i] says that args[i] was written in double quotes: focus-workspace 2 is the second workspace, focus-workspace \"2\" the workspace named 2. Optional."
+                }
+              }
+            }
+          }
+        },
+
+        {
+          "description": "Focus the previously focused window (MRU history).",
+          "type": "object",
+          "required": ["type"],
+          "properties": { "type": { "const": "focus_previous" } }
+        },
+
+        {
+          "description": "Toggle always-on-top for the focused window.",
+          "type": "object",
+          "required": ["type"],
+          "properties": { "type": { "const": "toggle_always_on_top" } }
+        },
+
+        {
+          "description": "Switch to a named workspace as defined in config.",
+          "type": "object",
+          "required": ["type", "data"],
+          "properties": {
+            "type": { "const": "focus_workspace_named" },
+            "data": {
+              "type": "object",
+              "required": ["name"],
+              "properties": { "name": { "type": "string" } }
+            }
+          }
+        },
+
+        {
+          "description": "Set the auto-tile window-count threshold. null disables auto-tile.",
+          "type": "object",
+          "required": ["type"],
+          "properties": {
+            "type": { "const": "set_auto_tile_threshold" },
+            "data": {
+              "type": "object",
+              "properties": {
+                "threshold": { "type": ["integer", "null"], "minimum": 0 }
+              }
+            }
+          }
+        },
+
+        {
+          "description": "Pull the right-adjacent tile into the focused column (niri-parity consume).",
+          "type": "object",
+          "required": ["type"],
+          "properties": { "type": { "const": "consume_window" } }
+        },
+
+        {
+          "description": "Eject the focused tile into a new column to the right (niri-parity expel).",
+          "type": "object",
+          "required": ["type"],
+          "properties": { "type": { "const": "expel_window" } }
+        },
+
+        {
+          "description": "Expand the focused column to fill leftover horizontal space.",
+          "type": "object",
+          "required": ["type"],
+          "properties": { "type": { "const": "expand_column" } }
+        },
+
+        {
+          "description": "Toggle maximize (full work-area height) for the focused column.",
+          "type": "object",
+          "required": ["type"],
+          "properties": { "type": { "const": "maximize_column" } }
+        },
+
+        {
+          "description": "Grow the focused column width by 5% of the work area.",
+          "type": "object",
+          "required": ["type"],
+          "properties": { "type": { "const": "grow_column" } }
+        },
+
+        {
+          "description": "Shrink the focused column width by 5% of the work area.",
+          "type": "object",
+          "required": ["type"],
+          "properties": { "type": { "const": "shrink_column" } }
+        },
+
+        {
+          "description": "Grow the focused tile height by 5% of its column.",
+          "type": "object",
+          "required": ["type"],
+          "properties": { "type": { "const": "grow_tile" } }
+        },
+
+        {
+          "description": "Shrink the focused tile height by 5% of its column.",
+          "type": "object",
+          "required": ["type"],
+          "properties": { "type": { "const": "shrink_tile" } }
+        },
+
+        {
+          "description": "Move the focused column wholesale to the monitor in the given direction.",
+          "type": "object",
+          "required": ["type", "data"],
+          "properties": {
+            "type": { "const": "move_column_to_monitor" },
+            "data": {
+              "type": "object",
+              "required": ["direction"],
+              "properties": { "direction": { "$ref": "#/$defs/MonitorDirection" } }
+            }
+          }
+        },
+
+        {
+          "description": "Enumerate every monitor with bounds, work area, DPI scale, and workspace info.",
+          "type": "object",
+          "required": ["type"],
+          "properties": { "type": { "const": "monitor_list" } }
+        },
+
+        {
+          "description": "List all Win32 hotkey bindings registered by the daemon (raw: id, modifiers, vk_code).",
+          "type": "object",
+          "required": ["type"],
+          "properties": { "type": { "const": "list_bindings" } }
+        },
+
+        {
+          "description": "Return the full engine state: windows + workspaces.",
+          "type": "object",
+          "required": ["type"],
+          "properties": { "type": { "const": "get_state" } }
+        },
+
+        {
+          "description": "Subscribe to the live event broadcast channel. Keeps the pipe open and streams events.",
+          "type": "object",
+          "required": ["type"],
+          "properties": {
+            "type": { "const": "subscribe_events" },
+            "data": {
+              "type": "object",
+              "required": ["event_types"],
+              "properties": {
+                "event_types": {
+                  "type": "array",
+                  "items": { "type": "string" },
+                  "description": "Event type names to receive. Empty array or [\"*\"] = all events."
+                }
+              }
+            }
+          }
+        },
+
+        {
+          "description": "Hot-reload config.kdl without restarting the daemon.",
+          "type": "object",
+          "required": ["type"],
+          "properties": { "type": { "const": "reload_config" } }
+        },
+
+        {
+          "description": "Gracefully shut down the winiri daemon.",
+          "type": "object",
+          "required": ["type"],
+          "properties": { "type": { "const": "quit" } }
+        },
+
+        {
+          "description": "Capture a winiri-tracked window to PNG and the clipboard using WGC with PrintWindow fallback.",
+          "type": "object",
+          "required": ["type", "data"],
+          "properties": {
+            "type": { "const": "capture_window" },
+            "data": {
+              "type": "object",
+              "required": ["window_hwnd"],
+              "properties": {
+                "window_hwnd": { "type": "integer", "description": "Must be tracked by winiri." },
+                "path": { "type": ["string", "null"], "description": "Output PNG path; null = screenshot-path setting (Pictures default or clipboard-only)." }
+              }
+            }
+          }
+        },
+
+        {
+          "description": "Save the full monitor/workspace/column/tile layout to a named snapshot.",
+          "type": "object",
+          "required": ["type", "data"],
+          "properties": {
+            "type": { "const": "save_snapshot" },
+            "data": {
+              "type": "object",
+              "required": ["name"],
+              "properties": { "name": { "type": "string" } }
+            }
+          }
+        },
+
+        {
+          "description": "Restore a previously-saved snapshot. Missing HWNDs are skipped silently.",
+          "type": "object",
+          "required": ["type", "data"],
+          "properties": {
+            "type": { "const": "load_snapshot" },
+            "data": {
+              "type": "object",
+              "required": ["name"],
+              "properties": { "name": { "type": "string" } }
+            }
+          }
+        },
+
+        {
+          "description": "List all saved snapshot names under %APPDATA%\\winiri\\snapshots\\.",
+          "type": "object",
+          "required": ["type"],
+          "properties": { "type": { "const": "list_snapshots" } }
+        },
+
+        {
+          "description": "Delete a saved snapshot by name.",
+          "type": "object",
+          "required": ["type", "data"],
+          "properties": {
+            "type": { "const": "delete_snapshot" },
+            "data": {
+              "type": "object",
+              "required": ["name"],
+              "properties": { "name": { "type": "string" } }
+            }
+          }
+        },
+
+        {
+          "description": "Toggle niri-style interactive resize mode. Returns result.active=true|false.",
+          "type": "object",
+          "required": ["type"],
+          "properties": { "type": { "const": "toggle_resize_mode" } }
+        },
+
+        {
+          "description": "Move the focused column to the workspace above (current_workspace_id - 1). Creates the workspace if needed.",
+          "type": "object",
+          "required": ["type"],
+          "properties": { "type": { "const": "move_column_to_workspace_up" } }
+        },
+
+        {
+          "description": "Move the focused column to the workspace below (current_workspace_id + 1).",
+          "type": "object",
+          "required": ["type"],
+          "properties": { "type": { "const": "move_column_to_workspace_down" } }
+        },
+
+        {
+          "description": "Swap the focused workspace with the one above it on the same monitor.",
+          "type": "object",
+          "required": ["type"],
+          "properties": { "type": { "const": "move_workspace_up" } }
+        },
+
+        {
+          "description": "Swap the focused workspace with the one below it on the same monitor.",
+          "type": "object",
+          "required": ["type"],
+          "properties": { "type": { "const": "move_workspace_down" } }
+        },
+
+        {
+          "description": "Toggle sticky (visible on all workspaces) for the focused window.",
+          "type": "object",
+          "required": ["type"],
+          "properties": { "type": { "const": "toggle_sticky" } }
+        },
+
+        {
+          "description": "Set the active workspace's layout mode.",
+          "type": "object",
+          "required": ["type", "data"],
+          "properties": {
+            "type": { "const": "set_workspace_layout" },
+            "data": {
+              "type": "object",
+              "required": ["mode"],
+              "properties": { "mode": { "$ref": "#/$defs/WorkspaceLayoutMode" } }
+            }
+          }
+        },
+
+        {
+          "description": "Rename a workspace by its numeric id.",
+          "type": "object",
+          "required": ["type", "data"],
+          "properties": {
+            "type": { "const": "rename_workspace" },
+            "data": {
+              "type": "object",
+              "required": ["workspace_id", "name"],
+              "properties": {
+                "workspace_id": { "type": "integer" },
+                "name":         { "type": "string" }
+              }
+            }
+          }
+        },
+
+        {
+          "description": "Capture a window (or the focused window) to PNG and the clipboard, using WGC with PrintWindow fallback. Less restricted than capture_window.",
+          "type": "object",
+          "required": ["type"],
+          "properties": {
+            "type": { "const": "screenshot_window" },
+            "data": {
+              "type": "object",
+              "properties": {
+                "hwnd": { "type": ["integer", "null"], "description": "null = focused window." },
+                "path": { "type": ["string", "null"], "description": "null = Pictures folder default." }
+              }
+            }
+          }
+        },
+
+        {
+          "description": "Return the currently focused window, workspace, and monitor.",
+          "type": "object",
+          "required": ["type"],
+          "properties": { "type": { "const": "get_focus" } }
+        },
+
+        {
+          "description": "List all workspaces across all monitors with names and window counts.",
+          "type": "object",
+          "required": ["type"],
+          "properties": { "type": { "const": "get_workspace_list" } }
+        },
+
+        {
+          "description": "Return the live hotkey bindings as a chord+action table.",
+          "type": "object",
+          "required": ["type"],
+          "properties": { "type": { "const": "get_bindings" } }
+        },
+
+        {
+          "description": "niri Workspaces: the workspaces of every monitor, in niri's shape. Answered from the engine's current state.",
+          "type": "object",
+          "required": ["type"],
+          "properties": { "type": { "const": "workspaces" } }
+        },
+
+        {
+          "description": "niri Windows: the windows winiri manages, in niri's shape. Answered from the engine's current state.",
+          "type": "object",
+          "required": ["type"],
+          "properties": { "type": { "const": "windows" } }
+        },
+
+        {
+          "description": "niri FocusedWindow: the window that has the keyboard focus, in niri's shape (null when no managed window has it).",
+          "type": "object",
+          "required": ["type"],
+          "properties": { "type": { "const": "focused_window" } }
+        },
+
+        {
+          "description": "niri OverviewState: whether the overview is open.",
+          "type": "object",
+          "required": ["type"],
+          "properties": { "type": { "const": "overview_state" } }
+        },
+
+        {
+          "description": "niri Version: the version of the running daemon.",
+          "type": "object",
+          "required": ["type"],
+          "properties": { "type": { "const": "version" } }
+        },
+
+        {
+          "description": "The shell { } section in use (read-only). result is {\"config\": ShellConfig}, the data of shell_config_changed.",
+          "type": "object",
+          "required": ["type"],
+          "properties": { "type": { "const": "shell_config" } }
+        },
+
+        {
+          "description": "winiri-shell takes over the Windows keys of these claims while this connection stays open (shell_key events tell it about them). A new list replaces the connection's previous one; an empty list releases; closing the connection releases. Several connections: the union. Unknown names are ignored. Also accepted as {\"ShellClaims\":{\"claims\":[...]}} (answered {\"Ok\":\"Handled\"}). Reply: {\"success\":true}.",
+          "type": "object",
+          "required": ["type", "data"],
+          "properties": {
+            "type": { "const": "shell_claims" },
+            "data": { "$ref": "#/$defs/ShellClaims" }
+          },
+          "examples": [
+            { "type": "shell_claims", "data": { "claims": ["volume-keys", "quick-settings", "taskbar-keys", "launcher"] } },
+            { "type": "shell_claims", "data": { "claims": [] } }
+          ]
+        }
+
+      ]
+    },
+
+    "ShellClaims": {
+      "type": "object",
+      "required": ["claims"],
+      "properties": {
+        "claims": {
+          "type": "array",
+          "description": "volume-keys: VK_VOLUME_UP/DOWN/MUTE. quick-settings: Win+A, Win+Ctrl+V. taskbar-keys: Win+T, Win+B. launcher: the toggle-start-menu action. Other names are ignored (a later winiri may know them).",
+          "items": { "type": "string" }
+        }
+      }
+    },
+
+    "IpcEvent": {
+      "description": "Any event emitted by the winiri daemon to active subscribe_events subscribers. A new subscriber is first told the state: workspaces_changed, windows_changed, overview_opened_or_closed, keyboard_layouts_changed, config_loaded and shell_config_changed, in that order (niri's event stream, then winiri-shell's section), then what changes.",
+      "oneOf": [
+        {"type":"object","required":["type","data"],"properties":{"type":{"const":"window_focus_timestamp_changed"},"data":{"type":"object","required":["id","focus_timestamp"],"properties":{"id":{"type":"integer","minimum":0},"focus_timestamp":{"$ref":"#/$defs/FocusTimestamp"}}}}},
+        {"type":"object","required":["type","data"],"properties":{"type":{"const":"keyboard_layouts_changed"},"data":{"type":"object","required":["keyboard_layouts"],"properties":{"keyboard_layouts":{"$ref":"#/$defs/KeyboardLayoutsIpc"}}}}},
+        {"type":"object","required":["type","data"],"properties":{"type":{"const":"keyboard_layout_switched"},"data":{"type":"object","required":["idx"],"properties":{"idx":{"type":"integer","minimum":0}}}}},
+
+
+        {
+          "description": "A screenshot was copied to the clipboard; path is null for clipboard-only or when saving failed.",
+          "type": "object",
+          "required": ["type", "data"],
+          "properties": {
+            "type": { "const": "screenshot_captured" },
+            "data": {
+              "type": "object",
+              "required": ["path"],
+              "properties": { "path": { "type": ["string", "null"] } }
+            }
+          }
+        },
+
+        {
+          "description": "niri WorkspacesChanged: the workspaces were created, removed, renamed, moved or reordered. The full list replaces what the client knew.",
+          "type": "object",
+          "required": ["type", "data"],
+          "properties": {
+            "type": { "const": "workspaces_changed" },
+            "data": {
+              "type": "object",
+              "required": ["workspaces"],
+              "properties": {
+                "workspaces": {
+                  "type": "array",
+                  "items": { "$ref": "#/$defs/WorkspaceIpc" }
+                }
+              }
+            }
+          }
+        },
+
+        {
+          "description": "niri WorkspaceUrgencyChanged: a window of the workspace asked for attention, or the last one that did stopped.",
+          "type": "object",
+          "required": ["type", "data"],
+          "properties": {
+            "type": { "const": "workspace_urgency_changed" },
+            "data": {
+              "type": "object",
+              "required": ["id", "urgent"],
+              "properties": {
+                "id":     { "type": "integer", "minimum": 0 },
+                "urgent": { "type": "boolean" }
+              }
+            }
+          }
+        },
+
+        {
+          "description": "niri WorkspaceActiveWindowChanged: the window that is the active one of the workspace changed.",
+          "type": "object",
+          "required": ["type", "data"],
+          "properties": {
+            "type": { "const": "workspace_active_window_changed" },
+            "data": {
+              "type": "object",
+              "required": ["workspace_id", "active_window_id"],
+              "properties": {
+                "workspace_id":     { "type": "integer", "minimum": 0 },
+                "active_window_id": { "type": ["integer", "null"], "minimum": 0 }
+              }
+            }
+          }
+        },
+
+        {
+          "description": "niri WindowsChanged: every window winiri manages; replaces what the client knew. Part of what a new subscriber is told first.",
+          "type": "object",
+          "required": ["type", "data"],
+          "properties": {
+            "type": { "const": "windows_changed" },
+            "data": {
+              "type": "object",
+              "required": ["windows"],
+              "properties": {
+                "windows": {
+                  "type": "array",
+                  "items": { "$ref": "#/$defs/WindowIpc" }
+                }
+              }
+            }
+          }
+        },
+
+        {
+          "description": "niri WindowOpenedOrChanged: a window appeared, or its title, application, workspace, floating state, fullscreen, maximized or minimized state changed. Focus, urgency and the place in the strip have events of their own.",
+          "type": "object",
+          "required": ["type", "data"],
+          "properties": {
+            "type": { "const": "window_opened_or_changed" },
+            "data": {
+              "type": "object",
+              "required": ["window"],
+              "properties": {
+                "window": { "$ref": "#/$defs/WindowIpc" }
+              }
+            }
+          }
+        },
+
+        {
+          "description": "niri WindowFocusChanged: the window that has the keyboard focus changed (null: a window winiri does not manage has it, or none).",
+          "type": "object",
+          "required": ["type", "data"],
+          "properties": {
+            "type": { "const": "window_focus_changed" },
+            "data": {
+              "type": "object",
+              "required": ["id"],
+              "properties": {
+                "id": { "type": ["integer", "null"], "minimum": 0 }
+              }
+            }
+          }
+        },
+
+        {
+          "description": "niri WindowUrgencyChanged: the window asks for attention, or stopped.",
+          "type": "object",
+          "required": ["type", "data"],
+          "properties": {
+            "type": { "const": "window_urgency_changed" },
+            "data": {
+              "type": "object",
+              "required": ["id", "urgent"],
+              "properties": {
+                "id":     { "type": "integer", "minimum": 0 },
+                "urgent": { "type": "boolean" }
+              }
+            }
+          }
+        },
+
+        {
+          "description": "niri WindowLayoutsChanged: the places of windows in their strips changed.",
+          "type": "object",
+          "required": ["type", "data"],
+          "properties": {
+            "type": { "const": "window_layouts_changed" },
+            "data": {
+              "type": "object",
+              "required": ["changes"],
+              "properties": {
+                "changes": {
+                  "type": "array",
+                  "items": {
+                    "type": "array",
+                    "minItems": 2,
+                    "maxItems": 2,
+                    "prefixItems": [
+                      { "type": "integer", "minimum": 0, "description": "Window id." },
+                      { "$ref": "#/$defs/WindowLayoutIpc" }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+
+        {
+          "description": "niri OverviewOpenedOrClosed.",
+          "type": "object",
+          "required": ["type", "data"],
+          "properties": {
+            "type": { "const": "overview_opened_or_closed" },
+            "data": {
+              "type": "object",
+              "required": ["is_open"],
+              "properties": {
+                "is_open": { "type": "boolean" }
+              }
+            }
+          }
+        },
+
+        {
+          "description": "Emitted when a new window is added to the tiling engine.",
+          "type": "object",
+          "required": ["type", "data"],
+          "properties": {
+            "type": { "const": "window_opened" },
+            "data": {
+              "type": "object",
+              "required": ["window"],
+              "properties": {
+                "window": { "$ref": "#/$defs/WindowInfoIpc" }
+              }
+            }
+          }
+        },
+
+        {
+          "description": "niri WindowClosed: a window winiri managed is gone, destroyed or taken out of the layout. window_hwnd and id are the same number.",
+          "type": "object",
+          "required": ["type", "data"],
+          "properties": {
+            "type": { "const": "window_closed" },
+            "data": {
+              "type": "object",
+              "required": ["window_hwnd"],
+              "properties": {
+                "window_hwnd": { "type": "integer" },
+                "id":          { "type": "integer", "minimum": 0, "description": "Same as window_hwnd; niri's name for it." }
+              }
+            }
+          }
+        },
+
+        {
+          "description": "niri WorkspaceActivated: the workspace became the active one of its monitor. focused: it is now the focused workspace (the active one of the focused monitor). Also sent when the focus moves to another monitor.",
+          "type": "object",
+          "required": ["type", "data"],
+          "properties": {
+            "type": { "const": "workspace_activated" },
+            "data": {
+              "type": "object",
+              "required": ["id", "focused"],
+              "properties": {
+                "id":      { "type": "integer", "minimum": 0 },
+                "focused": { "type": "boolean" }
+              }
+            }
+          }
+        },
+
+        {
+          "description": "Emitted when the config file is loaded or hot-reloaded.",
+          "type": "object",
+          "required": ["type", "data"],
+          "properties": {
+            "type": { "const": "config_loaded" },
+            "data": {
+              "type": "object",
+              "required": ["config_path"],
+              "properties": {
+                "config_path": { "type": "string", "description": "Absolute path of the config file." },
+                "failed": { "type": "boolean", "description": "True when the file has errors: it was not applied and the last good config stays in use." },
+                "error": { "type": ["string", "null"], "description": "When failed: file:line:column: error: message of the first error." },
+                "warnings": { "type": "integer", "minimum": 0, "description": "How many things in the file winiri ignores." }
+              }
+            }
+          }
+        },
+
+        {
+          "description": "The shell { } section in use (contract: shell/core/src/config.rs). Replayed after config_loaded; sent again when a reload changes it.",
+          "type": "object",
+          "required": ["type", "data"],
+          "properties": {
+            "type": { "const": "shell_config_changed" },
+            "data": {
+              "type": "object",
+              "required": ["config"],
+              "properties": {
+                "config": {
+                  "type": "object",
+                  "properties": {
+                    "on": { "type": "boolean", "description": "winiri runs and supervises winiri-shell." },
+                    "replace_taskbar": { "type": "boolean", "description": "Hide the Windows taskbar while the shell runs." },
+                    "bar": {
+                      "type": "object",
+                      "properties": {
+                        "position": { "enum": ["top", "bottom"] },
+                        "height": { "type": "integer", "minimum": 16, "maximum": 128 },
+                        "autohide": { "type": "boolean" },
+                        "left": { "type": "array", "items": { "type": "string" } },
+                        "center": { "type": "array", "items": { "type": "string" } },
+                        "right": { "type": "array", "items": { "type": "string" } }
+                      }
+                    },
+                    "clock": {
+                      "type": "object",
+                      "properties": { "format": { "type": "string", "minLength": 1 } }
+                    },
+                    "osd": {
+                      "type": "object",
+                      "properties": {
+                        "volume": { "type": "boolean" },
+                        "brightness": { "type": "boolean" }
+                      }
+                    },
+                    "notifications": {
+                      "type": "object",
+                      "properties": {
+                        "on": { "type": "boolean" },
+                        "replace_windows": { "type": "boolean" }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+
+        {
+          "description": "A key or action winiri-shell claimed (shell_claims) was kept from Windows; the shell acts on it. Not replayed to a new subscriber; never sent in niri's dialect.",
+          "type": "object",
+          "required": ["type", "data"],
+          "properties": {
+            "type": { "const": "shell_key" },
+            "data": {
+              "type": "object",
+              "required": ["key"],
+              "properties": {
+                "key": { "enum": ["volume_up", "volume_down", "volume_mute", "quick_settings", "volume_panel", "show_bar", "launcher"] }
+              }
+            }
+          },
+          "examples": [
+            { "type": "shell_key", "data": { "key": "volume_up" } }
+          ]
+        },
+
+        {
+          "description": "Emitted when keyboard focus moves to a different tracked window.",
+          "type": "object",
+          "required": ["type", "data"],
+          "properties": {
+            "type": { "const": "window_focused" },
+            "data": {
+              "type": "object",
+              "required": ["window_hwnd"],
+              "properties": {
+                "window_hwnd": { "type": "integer" }
+              }
+            }
+          }
+        },
+
+        {
+          "description": "Emitted when the focused output (monitor) changes.",
+          "type": "object",
+          "required": ["type", "data"],
+          "properties": {
+            "type": { "const": "monitor_changed" },
+            "data": {
+              "type": "object",
+              "required": ["monitor_name"],
+              "properties": {
+                "monitor_name": { "type": "string", "description": "OS display name of the newly focused monitor." }
+              }
+            }
+          }
+        },
+
+        {
+          "description": "Emitted when a tiled window is repositioned by the layout engine.",
+          "type": "object",
+          "required": ["type", "data"],
+          "properties": {
+            "type": { "const": "window_moved" },
+            "data": {
+              "type": "object",
+              "required": ["window_hwnd", "x", "y", "width", "height"],
+              "properties": {
+                "window_hwnd": { "type": "integer" },
+                "x":           { "type": "integer", "description": "New left edge in screen pixels." },
+                "y":           { "type": "integer", "description": "New top edge in screen pixels." },
+                "width":       { "type": "integer", "minimum": 0, "description": "New client width in physical pixels." },
+                "height":      { "type": "integer", "minimum": 0, "description": "New client height in physical pixels." }
+              }
+            }
+          }
+        },
+
+        {
+          "description": "Emitted when a tiled window's size changes from the previous layout pass.",
+          "type": "object",
+          "required": ["type", "data"],
+          "properties": {
+            "type": { "const": "window_resized" },
+            "data": {
+              "type": "object",
+              "required": ["window_hwnd", "width", "height"],
+              "properties": {
+                "window_hwnd": { "type": "integer" },
+                "width":       { "type": "integer", "minimum": 0 },
+                "height":      { "type": "integer", "minimum": 0 }
+              }
+            }
+          }
+        },
+
+        {
+          "description": "Emitted when the user begins an interactive move/resize drag on a tracked window.",
+          "type": "object",
+          "required": ["type", "data"],
+          "properties": {
+            "type": { "const": "window_move_resize_start" },
+            "data": {
+              "type": "object",
+              "required": ["window_hwnd"],
+              "properties": {
+                "window_hwnd": { "type": "integer" }
+              }
+            }
+          }
+        },
+
+        {
+          "description": "Emitted when the interactive move/resize drag finishes.",
+          "type": "object",
+          "required": ["type", "data"],
+          "properties": {
+            "type": { "const": "window_move_resize_end" },
+            "data": {
+              "type": "object",
+              "required": ["window_hwnd"],
+              "properties": {
+                "window_hwnd": { "type": "integer" }
+              }
+            }
+          }
+        },
+
+        {
+          "description": "Emitted when a window's urgency / attention-request state changes.",
+          "type": "object",
+          "required": ["type", "data"],
+          "properties": {
+            "type": { "const": "window_urgent" },
+            "data": {
+              "type": "object",
+              "required": ["window_hwnd", "urgent"],
+              "properties": {
+                "window_hwnd": { "type": "integer" },
+                "urgent":      { "type": "boolean", "description": "true = urgent; false = urgency cleared." }
+              }
+            }
+          }
+        },
+
+        {
+          "description": "Emitted when the active workspace on a monitor changes.",
+          "type": "object",
+          "required": ["type", "data"],
+          "properties": {
+            "type": { "const": "workspace_switched" },
+            "data": {
+              "type": "object",
+              "required": ["workspace_id", "monitor_id"],
+              "properties": {
+                "workspace_id": { "type": "integer", "description": "New active workspace id." },
+                "monitor_id":   { "type": "integer", "description": "Engine OutputId of the monitor that switched." }
+              }
+            }
+          }
+        },
+
+        {
+          "description": "Emitted when the focused column changes within the layout (derived from ForegroundChanged).",
+          "type": "object",
+          "required": ["type", "data"],
+          "properties": {
+            "type": { "const": "column_focused" },
+            "data": {
+              "type": "object",
+              "required": ["window_hwnd", "column_index", "workspace_id"],
+              "properties": {
+                "window_hwnd":   { "type": "integer" },
+                "column_index":  { "type": "integer", "minimum": 0, "description": "Zero-based column index within the workspace." },
+                "workspace_id":  { "type": "integer" }
+              }
+            }
+          }
+        }
+
+      ]
+    }
+
+  }
+}

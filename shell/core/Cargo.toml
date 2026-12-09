@@ -1,0 +1,98 @@
+[package]
+name = "winiri-shell-core"
+description = "winiri-shell's UI-free core: the IPC client, the state model and Windows shell helpers"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+async-channel.workspace = true
+tracing.workspace = true
+
+# One feature per provider (src/providers/*.rs), so a provider compiles only
+# when a build asks for it. The bar enables the ones it draws.
+[features]
+default = []
+provider-audio = []
+provider-bluetooth = []
+provider-brightness = []
+provider-media = []
+provider-network = []
+# Also gates `banners` (turning Windows' notification banners off and back on).
+provider-notifications = []
+provider-power = []
+# The app launcher's data (`apps`): AppsFolder index, launch, icons, matching.
+apps = []
+all-providers = [
+    "provider-audio",
+    "provider-bluetooth",
+    "provider-brightness",
+    "provider-media",
+    "provider-network",
+    "provider-notifications",
+    "provider-power",
+]
+
+[target.'cfg(windows)'.dependencies]
+# `#[implement]` (COM callbacks) expands to `::windows_core` paths.
+windows-core = "0.61"
+# `IIterable<HSTRING>` from a `Vec` (DeviceWatcher additional properties).
+windows-collections = "0.2"
+# The providers' Windows features are listed unconditionally: `windows` is
+# then built once for every feature combination of this crate.
+windows = { version = "0.61", features = [
+    # WinRT (Bluetooth, radios, connectivity, media sessions, app names).
+    "ApplicationModel",
+    "Devices_Bluetooth",
+    "Devices_Enumeration",
+    "Devices_Radios",
+    "Foundation",
+    "Foundation_Collections",
+    "Media_Control",
+    "Networking_Connectivity",
+    "Storage_Streams",
+    "UI_Notifications",
+    "UI_Notifications_Management",
+    # Win32.
+    "Win32_Devices_Display",
+    "Win32_Devices_FunctionDiscovery",
+    "Win32_Foundation",
+    "Win32_Media_Audio",
+    "Win32_Media_Audio_Endpoints",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_NetworkManagement_WiFi",
+    "Win32_Security",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Ole",
+    "Win32_System_Power",
+    "Win32_System_Registry",
+    "Win32_System_Shutdown",
+    "Win32_System_Rpc",
+    "Win32_System_SystemServices",
+    "Win32_System_Variant",
+    "Win32_System_Wmi",
+    "Win32_System_WinRT",
+    "Win32_UI_Shell_PropertiesSystem",
+    "Win32_Graphics_Gdi",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Pipes",
+    "Win32_System_RemoteDesktop",
+    "Win32_System_Threading",
+    "Win32_System_WindowsProgramming",
+    "Win32_UI_Accessibility",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[dev-dependencies]
+tracing-subscriber.workspace = true
+
+# The IPC integration test serves a fake daemon pipe (CreateNamedPipeW needs Win32_Security).
+[target.'cfg(windows)'.dev-dependencies]
+windows = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Pipes"] }
