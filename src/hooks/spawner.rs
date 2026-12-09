@@ -89,45 +89,92 @@ impl Spawner {
         if cmd.contains('\0') || args.iter().any(|arg| arg.contains('\0')) {
             anyhow::bail!("elevated command contains NUL");
         }
-        let verb: Vec<u16> = "runas\0".encode_utf16().collect();
-        let file: Vec<u16> = OsStr::new(cmd)
-            .encode_wide()
-            .chain(std::iter::once(0))
-            .collect();
-        let params_str = args
+        let params = args
             .iter()
             .map(|arg| quote_arg(arg))
             .collect::<Vec<_>>()
             .join(" ");
-        let params: Vec<u16> = OsStr::new(&params_str)
-            .encode_wide()
-            .chain(std::iter::once(0))
-            .collect();
-
-        unsafe {
-            let mut sei = SHELLEXECUTEINFOW {
-                cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
-                fMask: SEE_MASK_NOCLOSEPROCESS,
-                lpVerb: PCWSTR::from_raw(verb.as_ptr()),
-                lpFile: PCWSTR::from_raw(file.as_ptr()),
-                lpParameters: PCWSTR::from_raw(params.as_ptr()),
-                nShow: windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL.0 as i32,
-                ..Default::default()
-            };
-
-            ShellExecuteExW(&mut sei).context("ShellExecuteExW failed")?;
-
-            let pid = if !sei.hProcess.is_invalid() {
-                let pid = GetProcessId(sei.hProcess);
-                let _ = CloseHandle(sei.hProcess);
-                pid
-            } else {
-                0
-            };
-            Ok(pid)
-        }
+        shell_execute(
+            Some("runas"),
+            OsStr::new(cmd),
+            OsStr::new(&params),
+            windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL,
+        )
     }
+}
 
+/// Start `program` with `args` through the shell (`ShellExecuteExW`) instead of
+/// `CreateProcessW`, without a window of its own, and return its process id.
+///
+/// Windows starts an executable whose manifest asks for `uiAccess` (a signed,
+/// installed `winiri.exe`, see docs/ELEVATION.md) only this way: `CreateProcessW`
+/// refuses it with `ERROR_ELEVATION_REQUIRED`.  Anything that starts `winiri.exe`
+/// goes through here.
+pub fn spawn_through_shell(program: &Path, args: &[&OsStr]) -> Result<u32> {
+    if program.as_os_str().encode_wide().any(|unit| unit == 0)
+        || args
+            .iter()
+            .any(|arg| arg.encode_wide().any(|unit| unit == 0))
+    {
+        anyhow::bail!("command contains NUL");
+    }
+    let mut params = OsString::new();
+    for (i, arg) in args.iter().enumerate() {
+        if i > 0 {
+            params.push(" ");
+        }
+        params.push(quote_os_arg(arg));
+    }
+    shell_execute(
+        None,
+        program.as_os_str(),
+        &params,
+        windows::Win32::UI::WindowsAndMessaging::SW_HIDE,
+    )
+    .with_context(|| format!("could not start {}", program.display()))
+}
+
+/// `ShellExecuteExW` with `verb` (`None`: the default verb), waiting for the start to
+/// complete on this thread and showing no error dialog.  Returns the process id (0
+/// when the shell did not hand out a process).
+fn shell_execute(
+    verb: Option<&str>,
+    file: &OsStr,
+    params: &OsStr,
+    show: windows::Win32::UI::WindowsAndMessaging::SHOW_WINDOW_CMD,
+) -> Result<u32> {
+    use windows::Win32::UI::Shell::{SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC};
+    let wide =
+        |text: &OsStr| -> Vec<u16> { text.encode_wide().chain(std::iter::once(0)).collect() };
+    let verb = verb.map(|verb| wide(OsStr::new(verb)));
+    let file = wide(file);
+    let params = wide(params);
+    // SAFETY: every string outlives the call; the process handle is closed once.
+    unsafe {
+        let mut sei = SHELLEXECUTEINFOW {
+            cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+            fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
+            lpVerb: verb
+                .as_ref()
+                .map_or(PCWSTR::null(), |verb| PCWSTR::from_raw(verb.as_ptr())),
+            lpFile: PCWSTR::from_raw(file.as_ptr()),
+            lpParameters: PCWSTR::from_raw(params.as_ptr()),
+            nShow: show.0,
+            ..Default::default()
+        };
+        ShellExecuteExW(&mut sei).context("ShellExecuteExW failed")?;
+        let pid = if !sei.hProcess.is_invalid() {
+            let pid = GetProcessId(sei.hProcess);
+            let _ = CloseHandle(sei.hProcess);
+            pid
+        } else {
+            0
+        };
+        Ok(pid)
+    }
+}
+
+impl Spawner {
     /// Capture the full virtual desktop and save it as a BMP file at `path`.
     /// Returns a [`ScreenshotEvent`] with `save_path` set to the canonical path.
     pub fn capture_screenshot_to_file<P: AsRef<Path>>(
@@ -1026,6 +1073,46 @@ fn capture_desktop_to_bmp(path: &Path) -> Result<()> {
 mod tests {
     use super::*;
     use windows::Win32::UI::WindowsAndMessaging::GetDesktopWindow;
+
+    #[test]
+    fn spawn_through_shell_starts_the_program_with_its_arguments() {
+        let dir = std::env::temp_dir().join(format!("winiri shell spawn {}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let marker = dir.join("started marker.txt");
+        let _ = std::fs::remove_file(&marker);
+        let mut system = [0u16; 260];
+        let len = unsafe { GetSystemDirectoryW(Some(&mut system)) } as usize;
+        let cmd = PathBuf::from(OsString::from_wide(&system[..len])).join("cmd.exe");
+
+        let pid = spawn_through_shell(
+            &cmd,
+            &[
+                OsStr::new("/c"),
+                OsStr::new("type"),
+                OsStr::new("nul"),
+                OsStr::new(">"),
+                marker.as_os_str(),
+            ],
+        )
+        .unwrap();
+
+        assert_ne!(pid, 0);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !marker.exists() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let started = marker.exists();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(
+            started,
+            "the quoted path with spaces reached the program intact"
+        );
+    }
+
+    #[test]
+    fn spawn_through_shell_refuses_nul() {
+        assert!(spawn_through_shell(Path::new("cmd.exe"), &[OsStr::new("a\0b")]).is_err());
+    }
 
     #[test]
     fn test_capture_window_to_file_bmp_signature() {

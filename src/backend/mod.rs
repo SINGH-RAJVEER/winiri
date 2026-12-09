@@ -9,6 +9,7 @@ pub mod hotkey_conflicts;
 pub mod message_loop;
 pub mod osversion;
 pub mod overview_hold;
+pub mod privilege;
 // Lane D: on-demand output identity/config and event-driven monitor refresh.
 pub mod output_runtime;
 pub mod outputs;
@@ -609,7 +610,6 @@ impl WindowInfo {
             "DV2ControlHost",             // Start menu
             "NotifyIconOverflowWindow",   // Tray overflow
             "ToolbarWindow32",            // Toolbars
-            "TaskManagerWindow",          // Task manager
             "SysListView32",              // List views (desktop icons)
             "DesktopUserPicture",         // Lock screen
             "InputIndicator",             // Input indicator
@@ -2057,6 +2057,27 @@ impl LayoutRequest {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn task_manager_has_a_tileable_identity() {
+        // It is managed like any window; whether winiri can move it depends on
+        // UI access (see backend::privilege), not on a skip list.
+        let task_manager = WindowInfo {
+            hwnd: 1,
+            title: "Task Manager".into(),
+            class_name: "TaskManagerWindow".into(),
+            process_id: 1,
+            bounds: Rect::new(0, 0, 900, 700),
+            state: WindowState::Normal,
+            is_visible: true,
+        };
+        assert!(task_manager.has_tileable_identity());
+        let taskbar = WindowInfo {
+            class_name: "Shell_TrayWnd".into(),
+            ..task_manager
+        };
+        assert!(!taskbar.has_tileable_identity());
+    }
 
     #[test]
     fn device_name_comparison_matches_the_lossy_string_it_replaces() {

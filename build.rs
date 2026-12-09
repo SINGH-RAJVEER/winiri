@@ -7,7 +7,83 @@
 //! It also re-runs on every build (cheap) so the version reflects the latest
 //! commit without forcing a clean rebuild.
 
+use std::path::{Path, PathBuf};
 use std::process::Command;
+
+/// Embed the application manifest in every binary.
+///
+/// `winiri.exe` asks for `uiAccess` when the build sets `WINIRI_UIACCESS=1`: it then
+/// may move, size and focus the windows of programs run as administrator (see
+/// docs/ELEVATION.md).  Windows only starts such an executable when it is signed
+/// with a certificate the machine trusts and installed in a secure location
+/// (Program Files); otherwise it refuses to start at all.  So the default is off,
+/// and only a signed, per-machine release build turns it on.  The other binaries
+/// never ask for it.
+fn embed_manifests() {
+    let root = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
+    let plain = root.join("resources/winiri.manifest");
+    let ui_access = matches!(
+        std::env::var("WINIRI_UIACCESS").as_deref(),
+        Ok("1") | Ok("true")
+    );
+    let daemon = if ui_access {
+        let text = std::fs::read_to_string(&plain).expect("read resources/winiri.manifest");
+        let off = r#"uiAccess="false""#;
+        assert!(
+            text.contains(off),
+            "resources/winiri.manifest must say {off}: the uiAccess build replaces it"
+        );
+        let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("winiri-uiaccess.manifest");
+        std::fs::write(&out, text.replace(off, r#"uiAccess="true""#))
+            .expect("write the uiAccess manifest");
+        println!("cargo:warning=winiri.exe asks for uiAccess (WINIRI_UIACCESS): it starts only when signed and installed under Program Files");
+        out
+    } else {
+        plain.clone()
+    };
+    let manifests: [(&str, &Path); 3] = [
+        ("winiri", &daemon),
+        ("winiri-ctl", &plain),
+        ("winiri-settings", &plain),
+    ];
+    // A binary left out of the list would get no manifest (no DPI awareness, no
+    // common controls 6): fail the build instead.
+    let cargo_toml = std::fs::read_to_string(root.join("Cargo.toml")).expect("read Cargo.toml");
+    for bin in bin_names(&cargo_toml) {
+        assert!(
+            manifests.iter().any(|(name, _)| *name == bin),
+            "build.rs: binary `{bin}` has no manifest; add it to `manifests`"
+        );
+    }
+    for (bin, manifest) in manifests {
+        println!("cargo:rustc-link-arg-bin={bin}=/MANIFEST:EMBED");
+        // The manifest file's <trustInfo> is the only one: the linker's own UAC
+        // fragment (uiAccess='false') would conflict with the uiAccess build.
+        println!("cargo:rustc-link-arg-bin={bin}=/MANIFESTUAC:NO");
+        println!(
+            "cargo:rustc-link-arg-bin={bin}=/MANIFESTINPUT:{}",
+            manifest.display()
+        );
+    }
+}
+
+/// The `name` of every `[[bin]]` table in `Cargo.toml`.
+fn bin_names(cargo_toml: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    let mut in_bin = false;
+    for line in cargo_toml.lines().map(str::trim) {
+        if line.starts_with('[') {
+            in_bin = line == "[[bin]]";
+        } else if in_bin {
+            if let Some(value) = line.strip_prefix("name") {
+                let value = value.trim_start().trim_start_matches('=').trim();
+                names.push(value.trim_matches('"').to_string());
+                in_bin = false;
+            }
+        }
+    }
+    names
+}
 
 fn main() {
     // Re-run when git state changes. .git/HEAD covers branch switches; the
@@ -52,14 +128,10 @@ fn main() {
     }
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=resources/winiri.manifest");
+    println!("cargo:rerun-if-changed=Cargo.toml");
+    println!("cargo:rerun-if-env-changed=WINIRI_UIACCESS");
     if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
-        let manifest = std::path::Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap())
-            .join("resources/winiri.manifest");
-        println!("cargo:rustc-link-arg-bins=/MANIFEST:EMBED");
-        println!(
-            "cargo:rustc-link-arg-bins=/MANIFESTINPUT:{}",
-            manifest.display()
-        );
+        embed_manifests();
     }
 
     // ---- WINIRI_GIT_HASH --------------------------------------------------
