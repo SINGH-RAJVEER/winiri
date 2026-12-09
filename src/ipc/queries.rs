@@ -501,9 +501,11 @@ pub(super) fn hidden_placement_window(hwnd: isize) -> Option<crate::backend::Win
         return None;
     }
     // Test the same native eligibility as admission, assuming only that this
-    // hidden window will acquire WS_VISIBLE.
+    // hidden window will acquire WS_VISIBLE.  Whether it floats is the engine's
+    // open policy, which the preview asks itself.
     facts.visible = true;
-    (crate::window::classify_skip(&facts).is_none() && !crate::window::should_auto_float(&facts))
+    crate::window::classify_skip(&facts)
+        .is_none()
         .then_some(window)
 }
 

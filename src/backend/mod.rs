@@ -1418,11 +1418,28 @@ impl BackendHandle {
         }
         // Both temporary cloaks note the wanted visibility, so neither short-circuits.
         let composited = crate::overlay::compositor::preserve_cloak(hwnd, show) || staged;
+        if cloak::app_owns_visibility(hwnd) {
+            // The application owns WS_VISIBLE: it hides the window to be done with it, and
+            // that hide must reach the layout (as a hide event) even while winiri has the
+            // window out of view.  So winiri only ever cloaks it; when the shell will not,
+            // the window stays in view rather than losing the application's hide.
+            if show {
+                if !composited && cloak::uncloak(hwnd) {
+                    hidden::forget_cloak(hwnd);
+                }
+            } else if visible && cloak::available() {
+                hidden::note_hidden(hwnd, true, true);
+                if !cloak::cloak(hwnd) && !staged {
+                    hidden::forget_cloak(hwnd);
+                }
+            }
+            return Ok(());
+        }
         if show {
             let needs_native_show = hidden::request_show(hwnd, composited);
             if !composited {
                 // A no-op unless this run cloaked the window.
-                cloak::uncloak(hwnd);
+                let _ = cloak::uncloak(hwnd);
             }
             if needs_native_show {
                 unsafe {
@@ -1447,7 +1464,7 @@ impl BackendHandle {
         if staged {
             overview_hold::release(hwnd, true);
         } else {
-            cloak::uncloak(hwnd);
+            let _ = cloak::uncloak(hwnd);
         }
         unsafe {
             let _ = ShowWindowAsync(hwnd_win, SW_HIDE);
@@ -2130,6 +2147,85 @@ mod tests {
         };
         // Result may be Ok or Err (hwnd=0 is invalid); must not panic.
         let _ = request.apply(&handle as &dyn BackendApi);
+    }
+
+    /// A window whose application owns its visibility is never hidden with `SW_HIDE`:
+    /// the application's own hide still reaches winiri, and winiri's show does not undo it.
+    #[test]
+    fn a_window_whose_app_owns_its_visibility_keeps_its_ws_visible() {
+        use windows::core::w;
+        use windows::Win32::Foundation::{HINSTANCE, LRESULT};
+        use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DefWindowProcW, DestroyWindow, RegisterClassW, ShowWindow, SW_HIDE,
+            SW_SHOWNA, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
+        };
+
+        unsafe extern "system" fn window_proc(
+            hwnd: HWND,
+            message: u32,
+            wparam: WPARAM,
+            lparam: LPARAM,
+        ) -> LRESULT {
+            DefWindowProcW(hwnd, message, wparam, lparam)
+        }
+
+        struct TestWindow(HWND);
+        impl Drop for TestWindow {
+            fn drop(&mut self) {
+                let hwnd = self.0 .0 as isize;
+                let _ = cloak::uncloak(hwnd);
+                hidden::forget(hwnd);
+                cloak::forget(hwnd);
+                let _ = unsafe { DestroyWindow(self.0) };
+            }
+        }
+
+        let class = w!("WiniriAppOwnedVisibilityTest");
+        let instance: HINSTANCE = unsafe { GetModuleHandleW(None) }.unwrap().into();
+        unsafe {
+            RegisterClassW(&WNDCLASSW {
+                lpfnWndProc: Some(window_proc),
+                hInstance: instance,
+                lpszClassName: class,
+                ..Default::default()
+            })
+        };
+        let native = TestWindow(unsafe {
+            CreateWindowExW(
+                WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                class,
+                w!("Test transfer"),
+                WS_POPUP,
+                -24_000,
+                -20_000,
+                500,
+                300,
+                None,
+                None,
+                instance,
+                None,
+            )
+            .unwrap()
+        });
+        let hwnd = native.0 .0 as isize;
+        cloak::set_app_owns_visibility(hwnd, true);
+        let backend = BackendHandle::default_for_test();
+        let _ = unsafe { ShowWindow(native.0, SW_SHOWNA) };
+        backend.show_window(hwnd, false).unwrap();
+        assert!(
+            backend.is_window_shown(hwnd),
+            "winiri never clears its WS_VISIBLE"
+        );
+        assert!(!hidden::owns_native_hide(hwnd));
+
+        let _ = unsafe { ShowWindow(native.0, SW_HIDE) };
+        assert!(backend.is_window_hidden_by_app(hwnd));
+        backend.show_window(hwnd, true).unwrap();
+        assert!(
+            !backend.is_window_shown(hwnd),
+            "the application's hide stands"
+        );
     }
 
     /// After mark_self_applied, is_self_applied_recent must return true.

@@ -235,7 +235,7 @@ impl TilingEngine {
                 wanted,
                 shown_where_wanted,
                 natively_hidden,
-                cloak::wanted(),
+                cloak::wanted_for_window(hwnd),
                 timed_out,
             ) {
                 Release::Wait => continue,

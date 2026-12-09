@@ -140,12 +140,21 @@ impl TilingEngine {
         }
     }
 
+    /// Whether winiri hides `window` by cloaking it, so that it stays in the taskbar and in
+    /// Alt+Tab while it is out of view: `hide-method "cloak"`, or a window whose application
+    /// owns its visibility (`crate::backend::cloak::app_owns_visibility`).
+    pub(super) fn hides_by_cloaking(&self, window: WindowId) -> bool {
+        self.hide_method == crate::backend::cloak::HideMethod::Cloak
+            || (crate::backend::cloak::app_owns_visibility(window.as_isize())
+                && crate::backend::cloak::available())
+    }
+
     /// A native foreground report for a float that winiri hid under a fullscreen tile. With
     /// `hide-method "cloak"` the window is still in Alt+Tab, and a report that comes after
     /// the hide grace is the user asking for it, not Windows picking a replacement for a
     /// window hidden a moment ago: the floating layer comes back.
     pub(super) fn float_reveal_requested(&self, window: WindowId) -> bool {
-        if self.hide_method != crate::backend::cloak::HideMethod::Cloak {
+        if !self.hides_by_cloaking(window) {
             return false;
         }
         let Some((output, workspace)) = self.float_location(window) else {

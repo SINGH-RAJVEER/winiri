@@ -65,6 +65,7 @@ mod interactive;
 mod motion;
 mod named_config;
 mod native_bounds;
+mod open_policy;
 mod placement_preview;
 pub use native_bounds::NativeBoundsQuery;
 mod native_clip;
@@ -1795,14 +1796,26 @@ impl TilingEngine {
             aumid.as_deref(),
             at_startup,
         );
-        let auto_float = crate::window::should_auto_float(&crate::window::gather_skip_facts(
-            windows::Win32::Foundation::HWND(hwnd as *mut std::ffi::c_void),
-        )) && rules.open_floating != Some(false);
+        // Where it opens and whether it floats: the one decision every window gets, however
+        // it was launched and whichever event brought it here (see `open_policy`).
         let effective = self
             .native_limits(window_id)
             .merge(rules::RuleLimits::of(&rules));
-        rules.float =
-            native_bounds::open_floating(effective, rules.open_floating, rules.float || auto_float);
+        let open = self.decide_open(
+            &window,
+            self.open_role_of(hwnd),
+            &rules,
+            effective,
+            &target,
+            at_startup,
+        );
+        rules.float = open.floating;
+        // How winiri may hide it later: cloaked, when its application hides it to be done
+        // with it (`SW_HIDE` would swallow that hide).
+        crate::backend::cloak::set_app_owns_visibility(
+            hwnd,
+            crate::window::app_owns_visibility(&window.class_name),
+        );
         self.rule_state.insert(
             window_id,
             rules::RuleState {
@@ -1812,42 +1825,8 @@ impl TilingEngine {
             },
         );
 
-        // Where it opens: `open-on-output`, `open-on-workspace` / `open-in-workspace`.  A caller
-        // that names the target has chosen; the rules only place a window that comes in the
-        // normal way.
-        let (mut rule_output, mut rule_workspace) = match &target {
-            AddWindowTarget::Auto => self.rule_placement(&window, &rules),
-            AddWindowTarget::Output(output) => (*output, None),
-            AddWindowTarget::Workspace {
-                output,
-                workspace_id,
-            }
-            | AddWindowTarget::Column {
-                output,
-                workspace_id,
-                ..
-            } => (*output, Some(*workspace_id)),
-            AddWindowTarget::NextTo(other) => self
-                .locate_window(*other)
-                .map(|(output, workspace, _)| (output, Some(workspace)))
-                .unwrap_or_else(|| (self.get_target_output(&window), None)),
-        };
-        let dialog_owner = auto_float
-            .then(|| WindowId::new(root_owner_of(hwnd)))
-            .filter(|id| id.as_isize() != hwnd);
-        if matches!(target, AddWindowTarget::Auto)
-            && rules.open_on_output.is_none()
-            && rules.open_on_workspace.is_none()
-            && rules.open_in_workspace.is_none()
-        {
-            if let Some((output, workspace)) = dialog_owner.and_then(|id| {
-                self.float_location(id)
-                    .or_else(|| self.locate_window(id).map(|(o, w, _)| (o, w)))
-            }) {
-                rule_output = output;
-                rule_workspace = Some(workspace);
-            }
-        }
+        let (rule_output, rule_workspace, dialog_owner) =
+            (open.output, open.workspace, open.dialog_owner);
         let mut focus_before = self.focus_before(rule_output);
         // A window Windows itself made the foreground window is winiri's valid activation token.
         focus_before.given_foreground = backend.foreground_window() == hwnd;
@@ -1917,7 +1896,7 @@ impl TilingEngine {
                 let output_id = if self.monitors.get(&oid).is_some() {
                     oid
                 } else {
-                    self.get_target_output(&window)
+                    self.default_open_output(&window, at_startup)
                 };
                 let cfg = self.active_workspace_config(output_id);
                 let width_hint = if cfg.column_width_mode == ColumnWidthMode::Fixed {
@@ -2063,8 +2042,8 @@ impl TilingEngine {
                         self.tiled_windows.insert(window_id, window);
                     }
                 } else {
-                    // `other_wid` not found — fall back to Auto on first available monitor.
-                    let output_id = self.get_target_output(&window);
+                    // `other_wid` not found — fall back to where a window opens by default.
+                    let output_id = self.default_open_output(&window, at_startup);
                     let cfg = self.active_workspace_config(output_id);
                     let width_hint = if cfg.column_width_mode == ColumnWidthMode::Fixed {
                         Some(cfg.column_width)
@@ -2489,8 +2468,11 @@ impl TilingEngine {
             !self.is_hidden_by_app(window_id)
         } else if backend.is_window_hidden_by_app(hwnd) {
             // If Winiri had cloaked this window, the app's hide now keeps it out of view.
-            crate::backend::hidden::note_hidden(hwnd, false, true);
-            crate::backend::cloak::uncloak(hwnd);
+            // The shell may drop its view of a window its application hides: when the
+            // uncloak fails, the record stays and the next show tries again.
+            if crate::backend::cloak::uncloak(hwnd) {
+                crate::backend::hidden::forget_cloak(hwnd);
+            }
             self.transitions.cancel_close(window_id);
             self.native_clips.remove(window_id);
             self.suspend_window(window_id, backend, true);
@@ -4081,7 +4063,7 @@ impl TilingEngine {
         }
         if on_inactive_workspace
             && hidden_by_winiri
-            && (self.hide_method != crate::backend::cloak::HideMethod::Cloak || just_hidden)
+            && (!self.hides_by_cloaking(window_id) || just_hidden)
         {
             return None;
         }

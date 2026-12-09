@@ -91,6 +91,34 @@ pub fn wanted() -> bool {
     hide_method() == HideMethod::Cloak && available()
 }
 
+/// Should `hwnd` be cloaked rather than hidden when winiri hides it?  The method says so,
+/// or the window's application owns its visibility ([`app_owns_visibility`]); and the shell
+/// has not refused its interfaces.
+pub(crate) fn wanted_for_window(hwnd: isize) -> bool {
+    available() && (hide_method() == HideMethod::Cloak || app_owns_visibility(hwnd))
+}
+
+/// Managed windows whose application hides them to be done with them (decided once, when
+/// the window is admitted: `crate::window::app_owns_visibility`).
+static APP_OWNED: LazyLock<Mutex<HashSet<isize>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
+
+/// Record whether the application of `hwnd` owns its visibility.  winiri then never touches
+/// the `WS_VISIBLE` of such a window: it hides it only by cloaking, whatever `hide-method`
+/// says, so that the application's own hide still reaches winiri as a hide event.
+pub fn set_app_owns_visibility(hwnd: isize, owned: bool) {
+    let mut set = APP_OWNED.lock();
+    if owned {
+        set.insert(hwnd);
+    } else {
+        set.remove(&hwnd);
+    }
+}
+
+/// Does the application of `hwnd` own its visibility (see [`set_app_owns_visibility`])?
+pub fn app_owns_visibility(hwnd: isize) -> bool {
+    APP_OWNED.lock().contains(&hwnd)
+}
+
 /// The windows this run has cloaked.
 static CLOAKED: LazyLock<Mutex<HashSet<isize>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
 
@@ -302,19 +330,24 @@ pub fn cloak(hwnd: isize) -> bool {
 
 /// Uncloak `hwnd` if this run cloaked it.  A window the shell would not let go of stays on
 /// the list, so that the next show tries again instead of leaving it invisible for good.
-pub fn uncloak(hwnd: isize) {
+/// Returns false only in that case: the window is still cloaked by this run.
+pub fn uncloak(hwnd: isize) -> bool {
     if !CLOAKED.lock().contains(&hwnd) {
-        return;
+        return true;
     }
     match set_cloak_through_the_shell(hwnd, CLOAK_OFF) {
         Ok(()) => {
             CLOAKED.lock().remove(&hwnd);
             debug!("uncloak: hwnd={} uncloaked", hwnd);
+            true
         }
-        Err(e) => debug!(
-            "uncloak: hwnd={} failed: {:?} (tried again at the next show)",
-            hwnd, e
-        ),
+        Err(e) => {
+            debug!(
+                "uncloak: hwnd={} failed: {:?} (tried again at the next show)",
+                hwnd, e
+            );
+            false
+        }
     }
 }
 
@@ -331,9 +364,10 @@ pub fn uncloak_forced(hwnd: isize) {
     }
 }
 
-/// The window is gone: forget that it was cloaked.
+/// The window is gone: forget that it was cloaked and how it is hidden.
 pub fn forget(hwnd: isize) {
     CLOAKED.lock().remove(&hwnd);
+    APP_OWNED.lock().remove(&hwnd);
 }
 
 #[cfg(test)]

@@ -480,14 +480,16 @@ impl TilingEngine {
     }
 
     /// The monitor a new window opens on, and the workspace there when the rules name one:
-    /// `open-on-output` (a name no monitor has is ignored, as niri does), else the monitor
-    /// the window is on; `open-on-workspace` (a name no workspace has is ignored) or
+    /// `open-on-output` (a name no monitor has is ignored, as niri does), else the monitor a
+    /// window opens on by default (`default_open_output`: the focused one, or the one a
+    /// window open at startup is on); `open-on-workspace` (a name no workspace has is ignored) or
     /// `open-in-workspace` (the position from the top, the last workspace for one past it).
     /// A named workspace with an output preference uses its resolved output owner instead.
     pub(super) fn rule_placement(
         &self,
         window: &WindowInfo,
         rules: &ResolvedWindowRules,
+        at_startup: bool,
     ) -> (OutputId, Option<i32>) {
         let named = rules.open_on_output.as_deref().and_then(|name| {
             let found = self.find_output_by_name(name);
@@ -499,7 +501,7 @@ impl TilingEngine {
             }
             found
         });
-        let output = named.unwrap_or_else(|| self.get_target_output(window));
+        let output = named.unwrap_or_else(|| self.default_open_output(window, at_startup));
         if let Some(name) = rules.open_on_workspace.as_deref() {
             if let Some((destination, workspace)) = self.resolve_workspace_reference(
                 output,
@@ -1626,7 +1628,7 @@ mod tests {
                 ..ResolvedWindowRules::default()
             };
             assert_eq!(
-                engine.rule_placement(&window(2, "remote"), &rules),
+                engine.rule_placement(&window(2, "remote"), &rules, false),
                 (destination, Some(0)),
                 "a global workspace name selects its owning output"
             );

@@ -521,6 +521,9 @@ pub struct SkipFacts {
     pub cloaked: bool,
     /// Owned top-level window without `WS_EX_APPWINDOW` (dialogs, popups).
     pub owned_popup: bool,
+    /// `WS_CAPTION`: the window has a title bar of its own (an application
+    /// window).  Splash screens and launcher popups have none.
+    pub captioned: bool,
     /// `WS_CHILD`, or a parent other than the desktop: never a real top-level
     /// window.  Hosted UI (the XAML island inside every Windows Terminal
     /// window, WebView hosts, ...) shows up here and must never be tiled:
@@ -567,15 +570,32 @@ const SKIP_CLASSES: &[&str] = &[
     "Microsoft.UI.Content.DesktopChildSiteBridge",
     // Hidden helper window every console session owns.
     "PseudoConsoleWindow",
-    // Explorer's copy/move/delete progress dialog.  Explorer keeps one per
-    // process and only hides it when a transfer ends; it is not destroyed and
-    // its close button does nothing once the transfer is over.  If winiri had
-    // hidden it (another workspace, floats under a fullscreen tile) when the
-    // transfer finished, Explorer's own SW_HIDE was a no-op that raised no
-    // event, so winiri later showed the finished dialog again and it stayed on
-    // screen as a "100% complete" window nothing could close.
+];
+
+/// Window classes whose application keeps one window and hides it when it is
+/// done with it, instead of destroying it.  Compared case-insensitively.
+///
+/// This is not about where such a window opens (that is [`open_role`], the same
+/// for every window); it is about how winiri may hide it.  `SW_HIDE` on a window
+/// winiri has already hidden raises no event, so the application's own "I am
+/// done" hide is lost and winiri later shows the window again, where nothing can
+/// close it.  Windows has no general way to tell such a window from another, so
+/// the few known ones are listed here, and only here: winiri hides them by
+/// cloaking, which leaves `WS_VISIBLE` to the application (see
+/// [`crate::backend::cloak::app_owns_visibility`]).
+const APP_OWNED_VISIBILITY_CLASSES: &[&str] = &[
+    // Explorer's copy/move/delete progress window: one per process, hidden
+    // when a transfer ends, its close button inert once the transfer is over.
     "OperationStatusWindow",
 ];
+
+/// Does the application of a window of class `class_name` hide it to be done
+/// with it (see [`APP_OWNED_VISIBILITY_CLASSES`])?
+pub fn app_owns_visibility(class_name: &str) -> bool {
+    APP_OWNED_VISIBILITY_CLASSES
+        .iter()
+        .any(|class| class_name.eq_ignore_ascii_case(class))
+}
 
 /// Is `class_name` one of the classes winiri never manages?
 pub(crate) fn is_skipped_class(class_name: &str) -> bool {
@@ -654,12 +674,56 @@ fn contains_ignore_ascii_case(haystack: &str, needle: &str) -> bool {
             .any(|window| window.eq_ignore_ascii_case(needle))
 }
 
-/// Dialog/parent hints correspond to niri's transient-parent auto-floating. An
-/// ordinary top-level (including a borderless app) must not float just because
-/// it lacks WS_THICKFRAME. Tool/child/no-activate windows are still excluded.
+/// What a window that opens is, as far as where it opens is concerned.  Every
+/// window is judged by these same facts, however its application was started
+/// and whichever event made winiri see it; there are no per-application cases.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpenRole {
+    /// An application window: it tiles, whatever size limits it reports (the
+    /// tile keeps a fixed height the window asks for).
+    App,
+    /// A dialog of a window the user sees (owned without `WS_EX_APPWINDOW` by a
+    /// window winiri manages, or the dialog class): it floats over its owner,
+    /// like niri's transient windows.
+    Transient,
+    /// A top-level without a title bar (splash screens, launcher popups): it
+    /// tiles unless it cannot be resized to a column's height, then it floats.
+    Popup,
+}
+
+impl OpenRole {
+    /// Whether a window of this role opens floating when no rule decides,
+    /// given whether its height is fixed (minimum equal to maximum).
+    pub fn floats(self, fixed_height: bool) -> bool {
+        match self {
+            OpenRole::App => false,
+            OpenRole::Transient => true,
+            OpenRole::Popup => fixed_height,
+        }
+    }
+}
+
+/// The [`OpenRole`] of a window from its facts.  `owner_managed`: the window's
+/// root owner is a window winiri manages.  Many applications own their windows
+/// by a hidden helper window (Explorer's transfer window, every Delphi and many
+/// classic Win32 programs' main window); such a window is no dialog of anything
+/// the user sees, so it is judged as the top-level it looks like.
+pub fn open_role(facts: &SkipFacts, owner_managed: bool) -> OpenRole {
+    if (facts.owned_popup && owner_managed) || facts.class_name.eq_ignore_ascii_case("#32770") {
+        OpenRole::Transient
+    } else if !facts.captioned {
+        OpenRole::Popup
+    } else {
+        OpenRole::App
+    }
+}
+
+/// Dialog/parent hints correspond to niri's transient-parent auto-floating, for
+/// a window whose owner is managed. An ordinary top-level (including a
+/// borderless app) must not float just because it lacks WS_THICKFRAME.
+/// Tool/child/no-activate windows are still excluded.
 pub fn should_auto_float(facts: &SkipFacts) -> bool {
-    classify_skip(facts).is_none()
-        && (facts.owned_popup || facts.class_name.eq_ignore_ascii_case("#32770"))
+    classify_skip(facts).is_none() && open_role(facts, true) == OpenRole::Transient
 }
 
 /// Console windows that only winiri is attached to, recorded once at startup.
@@ -744,6 +808,7 @@ pub fn gather_skip_facts(hwnd: HWND) -> SkipFacts {
         topmost: ex_style & WS_EX_TOPMOST.0 != 0,
         cloaked: is_dwm_cloaked(hwnd),
         owned_popup,
+        captioned: style & WS_CAPTION.0 == WS_CAPTION.0,
         child,
         own_process,
         own_console: is_own_console_window(hwnd),
@@ -1046,6 +1111,7 @@ mod tests {
     fn normal_window() -> SkipFacts {
         SkipFacts {
             visible: true,
+            captioned: true,
             width: 800,
             height: 600,
             class_name: "Notepad".to_string(),
@@ -1152,10 +1218,50 @@ mod tests {
     }
 
     #[test]
-    fn explorer_transfer_dialog_is_never_managed() {
+    fn explorer_transfer_window_is_managed_like_any_other_window() {
+        // Nothing about its class keeps it out or makes it float: it is a captioned
+        // top-level, so it tiles.  Only the way winiri hides it differs.
         let mut facts = normal_window();
         facts.class_name = "OperationStatusWindow".into();
-        assert!(classify_skip(&facts).is_some());
+        assert_eq!(classify_skip(&facts), None);
+        assert_eq!(open_role(&facts, false), OpenRole::App);
+        // Owned by one of Explorer's hidden windows, it is still no dialog.
+        facts.owned_popup = true;
+        assert_eq!(open_role(&facts, false), OpenRole::App);
+        assert!(app_owns_visibility("OperationStatusWindow"));
+        assert!(app_owns_visibility("operationstatuswindow"));
+        assert!(!app_owns_visibility("OperationStatusWindowX"));
+        assert!(!app_owns_visibility("Notepad"));
+    }
+
+    #[test]
+    fn open_role_is_decided_by_window_facts_alone() {
+        let app = normal_window();
+        assert_eq!(open_role(&app, false), OpenRole::App);
+        assert!(
+            !OpenRole::App.floats(true),
+            "a fixed-height app window tiles"
+        );
+        assert!(!OpenRole::App.floats(false));
+
+        let mut owned = normal_window();
+        owned.owned_popup = true;
+        assert_eq!(open_role(&owned, true), OpenRole::Transient);
+        assert!(OpenRole::Transient.floats(false));
+        // Owned by a hidden helper window: an application window, not a dialog.
+        assert_eq!(open_role(&owned, false), OpenRole::App);
+        owned.captioned = false;
+        assert_eq!(open_role(&owned, false), OpenRole::Popup);
+
+        let mut dialog = normal_window();
+        dialog.class_name = "#32770".into();
+        assert_eq!(open_role(&dialog, false), OpenRole::Transient);
+
+        let mut splash = normal_window();
+        splash.captioned = false;
+        assert_eq!(open_role(&splash, false), OpenRole::Popup);
+        assert!(OpenRole::Popup.floats(true), "a fixed-height popup floats");
+        assert!(!OpenRole::Popup.floats(false), "a borderless app tiles");
     }
 
     #[test]

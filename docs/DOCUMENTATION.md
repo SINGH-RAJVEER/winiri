@@ -335,6 +335,24 @@ defaults: a bind in the config wins when it uses the same keys as a default, the
 The same chord twice in one block is an error naming both lines; a bind in an included file overrides
 the same chord of the including file.
 
+### Where new windows open
+
+Every new window goes through the same decision. It doesn't matter how its application was
+started (Start menu, taskbar, a shortcut, another program, `spawn`) or how winiri first noticed it:
+
+1. A window rule decides first: `open-on-output`, `open-on-workspace` / `open-in-workspace` and
+   `open-floating` (below).
+2. A dialog of a window winiri manages (an owned window, or the standard dialog class) floats,
+   centred over that window, on that window's workspace.
+3. Any other window opens on the **focused monitor**, in its active workspace, in a new column right
+   after the focused one, like niri. Where the application drew the window first is ignored. That
+   position comes from how it was launched or where the app last saved it, and can be on another
+   monitor or off screen. Windows that are already open when winiri starts stay on their own monitor.
+4. An application window tiles even when it has a fixed size (Explorer's copy progress window,
+   Character Map, many installers); its tile keeps the height it asks for. A window without a title
+   bar (a splash screen) floats only when its height can't change. Unlike niri, a fixed height
+   alone doesn't make a window float. Use `open-floating true` to float one anyway.
+
 ### `window-rule {}`
 
 ```kdl
@@ -1443,7 +1461,8 @@ WinEventHook (EVENT_OBJECT_CREATE)
           → BackendHandle::add_window() (cache)
           → if should_tile_window():
               → engine.write().add_window(window_info, backend)
-                → Check WindowRules (float? workspace?)
+                → Check WindowRules
+                → decide_open() (open_policy.rs: floating? monitor? workspace?)
                 → Monitor::add_window_with_width()
                 → strip_frame_for_tiling()
                 → apply_layout_for_monitor()

@@ -25,8 +25,17 @@ impl NativeBounds {
     }
 }
 
-pub(super) fn open_floating(limits: RuleLimits, explicit: Option<bool>, owned: bool) -> bool {
-    explicit.unwrap_or(owned || (limits.min_height > 0 && limits.min_height == limits.max_height))
+/// Whether a window opens floating: an explicit `open-floating` rule decides, then a
+/// `floating` rule, then what kind of window it is (see [`OpenRole::floats`]) given whether
+/// its effective height is fixed.
+pub(super) fn open_floating(
+    limits: RuleLimits,
+    explicit: Option<bool>,
+    rule_float: bool,
+    role: crate::window::OpenRole,
+) -> bool {
+    let fixed_height = limits.min_height > 0 && limits.min_height == limits.max_height;
+    explicit.unwrap_or(rule_float || role.floats(fixed_height))
 }
 
 /// Fit ordinary floating placement without overriding a minimum larger than the
@@ -469,18 +478,24 @@ mod tests {
             ..NativeBounds::default()
         }
         .merge(RuleLimits::default());
-        assert!(open_floating(fixed, None, false));
-        assert!(!open_floating(fixed, Some(false), true));
-        assert!(open_floating(RuleLimits::default(), Some(true), false));
-        assert!(!open_floating(RuleLimits::default(), None, false));
-        assert!(open_floating(RuleLimits::default(), None, true));
+        use crate::window::OpenRole::{App, Popup, Transient};
+        assert!(open_floating(fixed, None, false, Popup));
+        assert!(
+            !open_floating(fixed, None, false, App),
+            "an app window tiles"
+        );
+        assert!(!open_floating(fixed, Some(false), true, Transient));
+        assert!(open_floating(RuleLimits::default(), Some(true), false, App));
+        assert!(!open_floating(RuleLimits::default(), None, false, Popup));
+        assert!(open_floating(RuleLimits::default(), None, true, App));
+        assert!(open_floating(RuleLimits::default(), None, false, Transient));
         let fixed_width = NativeBounds {
             min_width: 240,
             max_width: 240,
             ..NativeBounds::default()
         }
         .merge(RuleLimits::default());
-        assert!(!open_floating(fixed_width, None, false));
+        assert!(!open_floating(fixed_width, None, false, Popup));
         let from_both = NativeBounds {
             min_height: 240,
             ..NativeBounds::default()
@@ -489,7 +504,7 @@ mod tests {
             max_height: 240,
             ..RuleLimits::default()
         });
-        assert!(open_floating(from_both, None, false));
+        assert!(open_floating(from_both, None, false, Popup));
     }
 
     fn engine_and_window(hwnd: isize) -> (super::super::TilingEngine, crate::backend::WindowInfo) {

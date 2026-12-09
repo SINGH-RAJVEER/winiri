@@ -98,8 +98,7 @@ pub fn release(hwnd: isize, uncloak: bool) {
     if HELD.lock().remove(&hwnd).is_none() {
         return;
     }
-    if uncloak {
-        super::cloak::uncloak(hwnd);
+    if uncloak && super::cloak::uncloak(hwnd) {
         super::hidden::forget_cloak(hwnd);
     }
 }

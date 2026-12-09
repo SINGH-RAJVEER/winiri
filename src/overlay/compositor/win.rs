@@ -250,11 +250,10 @@ impl NativeTile {
             let mut pid = 0;
             GetWindowThreadProcessId(HWND(self.spec.source as *mut _), Some(&mut pid));
             if pid == self.pid && pid != 0 {
-                if visible || !crate::backend::cloak::wanted() {
-                    crate::backend::cloak::uncloak(self.spec.source);
-                }
-                if visible {
-                    crate::backend::hidden::note_hidden(self.spec.source, false, true);
+                if (visible || !crate::backend::cloak::wanted_for_window(self.spec.source))
+                    && crate::backend::cloak::uncloak(self.spec.source)
+                {
+                    crate::backend::hidden::forget_cloak(self.spec.source);
                 }
             }
             self.cloaked = false;

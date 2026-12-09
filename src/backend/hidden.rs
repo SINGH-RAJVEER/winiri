@@ -128,7 +128,11 @@ pub fn originals_from_json(text: &str) -> Vec<OriginalWindow> {
 /// (guards against recycled handles), and it is currently not visible - or it was
 /// cloaked, which leaves a window visible.  A window of a class winiri no longer
 /// manages is left alone: an older build hid it, and its application may have
-/// meant it to stay hidden since (Explorer's finished transfer dialog).
+/// meant it to stay hidden since.  So is a plain hide of a window whose application
+/// owns its visibility (`crate::window::app_owns_visibility`, Explorer's transfer
+/// window): the application may have finished with it while winiri had it hidden.
+/// Its cloak is released all the same, which leaves its visibility as the
+/// application set it.
 pub fn select_restorable(
     entries: &[HiddenWindow],
     probe: impl Fn(isize) -> Option<WindowProbe>,
@@ -136,6 +140,7 @@ pub fn select_restorable(
     entries
         .iter()
         .filter(|entry| !crate::window::is_skipped_class(&entry.class))
+        .filter(|entry| entry.cloaked || !crate::window::app_owns_visibility(&entry.class))
         .filter(|entry| match probe(entry.hwnd) {
             Some(p) => {
                 (!p.visible || entry.cloaked) && p.pid == entry.pid && p.class == entry.class
@@ -521,9 +526,14 @@ pub fn restore_from_file(path: &Path) -> usize {
     let deadline = std::time::Instant::now() + std::time::Duration::from_millis(600);
     while std::time::Instant::now() < deadline {
         let all_shown = restorable.iter().all(|hwnd| {
+            // A released cloak leaves the window as its application left it, which may
+            // be hidden: only the cloak is waited for.
             let was_cloaked = entries.iter().any(|e| e.hwnd == *hwnd && e.cloaked);
-            probe_window(*hwnd).map_or(true, |p| p.visible)
-                && !(was_cloaked && super::cloak::is_cloaked(*hwnd))
+            if was_cloaked {
+                !super::cloak::is_cloaked(*hwnd)
+            } else {
+                probe_window(*hwnd).is_none_or(|p| p.visible)
+            }
         });
         if all_shown {
             break;
@@ -675,20 +685,35 @@ mod tests {
 
     #[test]
     fn test_an_unmanaged_class_is_not_shown_again() {
-        let entries = vec![win(1, 10, "OperationStatusWindow"), win(2, 10, "A")];
+        let entries = vec![win(1, 10, "Shell_TrayWnd"), win(2, 10, "A")];
         let probe = |hwnd: isize| {
             Some(WindowProbe {
                 pid: 10,
-                class: if hwnd == 1 {
-                    "OperationStatusWindow"
-                } else {
-                    "A"
-                }
-                .into(),
+                class: if hwnd == 1 { "Shell_TrayWnd" } else { "A" }.into(),
                 visible: false,
             })
         };
         assert_eq!(select_restorable(&entries, probe), vec![2]);
+    }
+
+    #[test]
+    fn test_a_window_whose_app_owns_its_visibility_only_gets_its_cloak_back() {
+        // A plain hide of Explorer's transfer window (an older build's record) is left
+        // alone: Explorer may have finished with it.  A cloak is released, visible or not.
+        let class = "OperationStatusWindow";
+        let entries = vec![
+            win(1, 10, class),
+            cloaked_win(2, 10, class),
+            cloaked_win(3, 10, class),
+        ];
+        let probe = |hwnd| {
+            Some(WindowProbe {
+                pid: 10,
+                class: class.into(),
+                visible: hwnd == 2,
+            })
+        };
+        assert_eq!(select_restorable(&entries, probe), vec![2, 3]);
     }
 
     #[test]

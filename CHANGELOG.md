@@ -5,6 +5,15 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- New windows open the same way however their application was launched. Without a window rule, a
+  window opens on the focused monitor, in a new column right after the focused one, wherever the
+  application first drew it. Dialogs still float over the window they belong to. Application
+  windows with a fixed size (Explorer's copy progress window, Character Map, many installers) now
+  tile and keep their height instead of floating; `open-floating true` floats one again. A window
+  owned by a hidden helper window is no longer taken for a dialog.
+- Explorer's copy progress window is tiled like any other window. Winiri hides it by cloaking
+  instead of `SW_HIDE`, so a transfer that finishes while it is on another workspace no longer
+  leaves a "100% complete" window that can't be closed.
 - Rebranded the project as Winiri and licensed it under GPL-3.0-only.
   Executables and packages use the `winiri` prefix, environment overrides use
   `WINIRI_*`, and the default config directory is `%APPDATA%\winiri`.

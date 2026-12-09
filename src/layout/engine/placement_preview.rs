@@ -32,7 +32,17 @@ impl TilingEngine {
         let rules =
             self.resolve_rules_for_open(window, process_name.as_deref(), aumid.as_deref(), false);
         let effective = native.bounds.merge(rules::RuleLimits::of(&rules));
-        if native_bounds::open_floating(effective, rules.open_floating, rules.float)
+        // The same decision admission takes (`open_policy`), so that the window is shown
+        // where it will be tiled.
+        let open = self.decide_open(
+            window,
+            self.open_role_of(window.hwnd),
+            &rules,
+            effective,
+            &AddWindowTarget::Auto,
+            false,
+        );
+        if open.floating
             || rules.open_fullscreen == Some(true)
             || rules.open_maximized_to_edges == Some(true)
             || rules.open_maximized == Some(true)
@@ -41,7 +51,7 @@ impl TilingEngine {
         {
             return None;
         }
-        let (output, destination) = self.rule_placement(window, &rules);
+        let (output, destination) = (open.output, open.workspace);
         let monitor = self.monitors.get(&output)?;
         let workspace = monitor.workspace()?;
         if self.monitors.focused_id() != Some(output)
