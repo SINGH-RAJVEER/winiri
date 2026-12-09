@@ -670,18 +670,19 @@ impl Monitor {
                     self.focus_window = None;
                     // Try to restore focus from MRU ring first; fall back to
                     // column-index arithmetic if the previous window is gone.
-                    let mru_candidate = self.focus_ring.current();
                     let new_focus = if let Some(workspace) = self.workspace() {
                         let num_cols = workspace.columns.len();
+                        // The most recent window that is still on this workspace: the ring
+                        // spans every workspace, so its head may well live elsewhere.
+                        let mru_here = self.focus_ring.iter_mru().find_map(|wid| {
+                            workspace.find_window_column(wid).map(|col| (col, Some(wid)))
+                        });
                         if num_cols == 0 {
                             None
-                        } else if let Some(mru_wid) = mru_candidate {
-                            // Verify the MRU candidate still exists in this workspace.
-                            workspace
-                                .find_window_column(mru_wid)
-                                .map(|col| (col, Some(mru_wid)))
+                        } else if mru_here.is_some() {
+                            mru_here
                         } else {
-                            // No MRU entry — fall back to adjacent column.
+                            // No MRU entry here — fall back to adjacent column.
                             let adj = col_idx.min(num_cols - 1);
                             let focus_wid = workspace
                                 .columns
@@ -1124,6 +1125,25 @@ mod monitor_tests {
         assert_eq!(m.focus_window, Some(WindowId::new(100)));
         m.focus_up(); // at top
         assert_eq!(m.focus_window, Some(WindowId::new(100)));
+    }
+
+    #[test]
+    fn test_closing_the_focused_window_skips_mru_entries_from_other_workspaces() {
+        let mut m = make_monitor();
+        let (a, b, c) = (WindowId::new(100), WindowId::new(200), WindowId::new(101));
+        m.add_window(a);
+        m.add_window(c);
+        // C focused, then B on another workspace, then back to A.
+        m.focus_ring.push(c);
+        m.focus_ring.push(b);
+        m.focus_ring.push(a);
+        m.focus_column = m.workspace().unwrap().find_window_column(a);
+        m.focus_window = Some(a);
+
+        m.remove_window(a);
+
+        assert_eq!(m.focus_window, Some(c), "focus stays on this workspace");
+        assert_eq!(m.focus_column, m.workspace().unwrap().find_window_column(c));
     }
 
     #[test]
