@@ -103,7 +103,7 @@ impl Store {
                     weak.update(cx, |store, cx| {
                         let flashes = flash_outputs(&store.shell, &shell);
                         let changed = store.apply(shell, cx);
-                        let want = taskbar::want_hidden(store.shell.config(), hide_taskbar);
+                        let want = taskbar::want_hidden(store.shell.config.as_ref(), hide_taskbar);
                         let quiet = banner_guard::want_suppressed(&store.shell);
                         let claims = store
                             .shell

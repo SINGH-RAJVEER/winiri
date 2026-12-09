@@ -4302,7 +4302,7 @@ mod tests {
             serde_json::to_value(&event).unwrap(),
             serde_json::json!({"type":"shell_config_changed","data":{"config":{
                 "on": true,
-                "replace_taskbar": false,
+                "replace_taskbar": true,
                 "bar": {"position": "bottom", "height": 28, "autohide": true,
                         "left": ["workspaces"], "center": ["clock"], "right": ["clock"]},
                 "clock": {"format": "%a %d %b %H:%M"},

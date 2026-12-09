@@ -19,12 +19,10 @@ use std::sync::{Arc, Mutex};
 use winiri_shell_core::taskbar::TaskbarGuard;
 use winiri_shell_core::ShellConfig;
 
-/// Whether the taskbar should be hidden: the CLI's `--hide-taskbar` forces it,
-/// else the config decides.  `config` is the config in effect: the last one
-/// winiri sent (kept while the daemon restarts), or the defaults (not hidden)
-/// before any arrives.
-pub fn want_hidden(config: &ShellConfig, forced: bool) -> bool {
-    forced || config.replace_taskbar
+/// Hide the taskbar if the CLI forces it or the last config received from
+/// winiri enables replacement.
+pub fn want_hidden(config: Option<&ShellConfig>, forced: bool) -> bool {
+    forced || config.is_some_and(|config| config.replace_taskbar)
 }
 
 /// The guard's state, generic over the guard so the switching logic is
@@ -118,16 +116,13 @@ mod tests {
 
     #[test]
     fn the_flag_forces_and_the_config_decides_otherwise() {
+        assert!(!want_hidden(None, false));
+        assert!(want_hidden(None, true));
         let mut config = ShellConfig::default();
-        assert!(
-            !want_hidden(&config, false),
-            "the default keeps the taskbar"
-        );
-        assert!(want_hidden(&config, true));
-        config.replace_taskbar = true;
-        assert!(want_hidden(&config, false));
-        assert!(want_hidden(&config, true));
-        assert!(!want_hidden(ShellConfig::default_ref(), false));
+        assert!(want_hidden(Some(&config), false));
+        config.replace_taskbar = false;
+        assert!(!want_hidden(Some(&config), false));
+        assert!(want_hidden(Some(&config), true));
     }
 
     /// Counts how many fake guards are alive.

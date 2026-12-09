@@ -1246,13 +1246,13 @@ section says `on`) shows and how.  winiri parses and validates the KDL; the shel
 file.  The shape is the contract in `shell/core/src/config.rs` (`ShellConfig`).
 
 ```json
-{"type":"shell_config_changed","data":{"config":{"on":true,"replace_taskbar":false,"bar":{"position":"top","height":32,"autohide":true,"left":["workspaces"],"center":["clock"],"right":["media","network","bluetooth","volume","battery","power"]},"clock":{"format":"%a %d %b %H:%M"},"osd":{"volume":false,"brightness":false},"notifications":{"on":true,"replace_windows":true}}}}
+{"type":"shell_config_changed","data":{"config":{"on":true,"replace_taskbar":true,"bar":{"position":"top","height":32,"autohide":true,"left":["workspaces"],"center":["clock"],"right":["media","network","bluetooth","volume","battery","power"]},"clock":{"format":"%a %d %b %H:%M"},"osd":{"volume":false,"brightness":false},"notifications":{"on":true,"replace_windows":true}}}}
 ```
 
 | Field | Type | Description |
 |-------|------|-------------|
 | `config.on` | `bool` | winiri runs and supervises winiri-shell (`shell { on }`); `false` without a `shell` section |
-| `config.replace_taskbar` | `bool` | Hide the Windows taskbar while the shell runs (`replace-taskbar`) |
+| `config.replace_taskbar` | `bool` | Hide the Windows taskbar while the shell runs (`replace-taskbar`, default `true`) |
 | `config.bar.position` | `"top"` or `"bottom"` | The edge of every monitor the bar sits on |
 | `config.bar.height` | `number` | Logical pixels, 16 to 128 |
 | `config.bar.autohide` | `bool` | The bar reserves no space and shows when the pointer reaches its edge (default `true`) |

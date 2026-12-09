@@ -10,7 +10,7 @@
 //! ```json
 //! {"type":"shell_config_changed","data":{"config":{
 //!   "on": true,
-//!   "replace_taskbar": false,
+//!   "replace_taskbar": true,
 //!   "bar": {"position": "top", "height": 32, "autohide": true,
 //!           "left": ["workspaces"], "center": ["clock"],
 //!           "right": ["media", "network", "bluetooth", "volume", "brightness", "battery", "power"]},
@@ -22,19 +22,31 @@
 
 use serde::{Deserialize, Serialize};
 
-/// The whole `shell { }` section.  The default is the shell off, the
-/// taskbar kept, and the default bar, clock and OSD settings.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+/// The whole `shell { }` section.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ShellConfig {
     /// winiri runs (and supervises) winiri-shell.  The shell itself ignores it.
     pub on: bool,
-    /// Hide the Windows taskbar while the shell runs.
+    /// Hide the Windows taskbar while the shell runs (on by default).
     pub replace_taskbar: bool,
     pub bar: BarConfig,
     pub clock: ClockConfig,
     pub osd: OsdConfig,
     pub notifications: NotificationsConfig,
+}
+
+impl Default for ShellConfig {
+    fn default() -> Self {
+        Self {
+            on: false,
+            replace_taskbar: true,
+            bar: BarConfig::default(),
+            clock: ClockConfig::default(),
+            osd: OsdConfig::default(),
+            notifications: NotificationsConfig::default(),
+        }
+    }
 }
 
 impl ShellConfig {
@@ -192,6 +204,7 @@ mod tests {
     fn empty_object_is_default() {
         let c: ShellConfig = serde_json::from_str("{}").unwrap();
         assert_eq!(c, ShellConfig::default());
+        assert!(c.replace_taskbar);
     }
 
     #[test]
