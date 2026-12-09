@@ -312,111 +312,135 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
     if ptr.is_null() {
         return DefWindowProcW(hwnd, msg, wp, lp);
     }
-    let state = &mut *ptr;
-    let before = state.look();
+    // Several Win32 calls below (SetCapture, ReleaseCapture, DestroyWindow, and
+    // BeginPaint inside `paint`) send messages straight back into this procedure.
+    // A `&mut State` must not be alive across them, or the nested call creates a
+    // second one. So messages that never touch State are answered before any
+    // borrow exists, and the reentrant calls are deferred until it has ended.
     match msg {
         WM_ERASEBKGND => return LRESULT(1),
         WM_MOUSEACTIVATE => {
             let _ = SetForegroundWindow(hwnd);
             return LRESULT(MA_NOACTIVATE as isize);
         }
-        WM_PAINT => {
-            paint(hwnd, state);
-            return LRESULT(0);
-        }
-        WM_LBUTTONDOWN => {
-            let pos = point(lp);
-            state.toolbar_down = inside(state.save_button(), pos);
-            if !state.toolbar_down {
-                state.selection.begin(pos);
-            }
-            SetCapture(hwnd);
-        }
-        WM_MOUSEMOVE => {
-            if state.toolbar_down || !state.selection.dragging {
-                return LRESULT(0);
-            }
-            state.selection.motion(point(lp));
-        }
-        WM_LBUTTONUP => {
-            let save = if state.toolbar_down {
-                state.toolbar_down = false;
-                inside(state.save_button(), point(lp))
-            } else {
-                state.selection.end_at(point(lp));
-                false
-            };
-            if save {
-                state.outcome = Some(true);
-            }
-            // ReleaseCapture reenters through WM_CAPTURECHANGED: finish the
-            // release coordinate and stop borrowing State before that callback.
-            let _ = ReleaseCapture();
-            if save {
-                let _ = DestroyWindow(hwnd);
-            }
-        }
-        WM_CAPTURECHANGED => state.selection.dragging = false,
-        KEY => {
-            let down = lp.0 & 1 != 0;
-            let mods = (lp.0 as u32 >> 1) & 15;
-            let repeat = lp.0 & 256 != 0;
-            let vk = wp.0 as u32;
-            if vk == 0x20 {
-                state.selection.space(down);
-            }
-            if down {
-                if vk == 0x1B {
-                    let _ = DestroyWindow(hwnd);
-                } else if mods & 5 == 0 {
-                    match vk {
-                        0x20 if mods & 2 == 0 && state.selection.can_confirm_space(repeat) => {
-                            state.outcome = Some(true);
-                            let _ = DestroyWindow(hwnd);
-                        }
-                        0x0D if mods & 2 == 0 => {
-                            state.outcome = Some(true);
-                            let _ = DestroyWindow(hwnd);
-                        }
-                        0x43 if mods & 2 != 0 => {
-                            state.outcome = Some(false);
-                            let _ = DestroyWindow(hwnd);
-                        }
-                        0x50 if mods & 2 == 0 && !repeat => {
-                            state.show_pointer = !state.show_pointer
-                        }
-                        0x25 => state.selection.translate(-50, 0),
-                        0x27 => state.selection.translate(50, 0),
-                        0x26 => state.selection.translate(0, -50),
-                        0x28 => state.selection.translate(0, 50),
-                        _ => {}
-                    }
-                } else if mods == 4 {
-                    match vk {
-                        0x25 => state.selection.resize(-10, 0),
-                        0x27 => state.selection.resize(10, 0),
-                        0x26 => state.selection.resize(0, -10),
-                        0x28 => state.selection.resize(0, 10),
-                        _ => {}
-                    }
-                }
-            }
-        }
-        WM_CLOSE | WM_DISPLAYCHANGE | WM_DPICHANGED => {
-            let _ = DestroyWindow(hwnd);
-        }
-        WM_DESTROY => {
-            *LAST.lock() = Some((state.bounds, state.selection.region()));
-            HOST.store(0, Ordering::Release);
-            PostQuitMessage(0);
-        }
         WM_NCDESTROY => {
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
             return DefWindowProcW(hwnd, msg, wp, lp);
         }
+        WM_PAINT | WM_LBUTTONDOWN | WM_MOUSEMOVE | WM_LBUTTONUP | WM_CAPTURECHANGED | KEY
+        | WM_CLOSE | WM_DISPLAYCHANGE | WM_DPICHANGED | WM_DESTROY => {}
         _ => return DefWindowProcW(hwnd, msg, wp, lp),
     }
-    invalidate_changes(hwnd, state, before);
+    let mut capture = false;
+    let mut release = false;
+    let mut destroy = false;
+    {
+        let state = &mut *ptr;
+        let before = state.look();
+        match msg {
+            WM_PAINT => {
+                paint(hwnd, state);
+                return LRESULT(0);
+            }
+            WM_LBUTTONDOWN => {
+                let pos = point(lp);
+                state.toolbar_down = inside(state.save_button(), pos);
+                if !state.toolbar_down {
+                    state.selection.begin(pos);
+                }
+                capture = true;
+            }
+            WM_MOUSEMOVE => {
+                if state.toolbar_down || !state.selection.dragging {
+                    return LRESULT(0);
+                }
+                state.selection.motion(point(lp));
+            }
+            WM_LBUTTONUP => {
+                let save = if state.toolbar_down {
+                    state.toolbar_down = false;
+                    inside(state.save_button(), point(lp))
+                } else {
+                    state.selection.end_at(point(lp));
+                    false
+                };
+                if save {
+                    state.outcome = Some(true);
+                }
+                // ReleaseCapture reenters through WM_CAPTURECHANGED; it runs once
+                // this borrow of State has ended.
+                release = true;
+                destroy = save;
+            }
+            WM_CAPTURECHANGED => state.selection.dragging = false,
+            KEY => {
+                let down = lp.0 & 1 != 0;
+                let mods = (lp.0 as u32 >> 1) & 15;
+                let repeat = lp.0 & 256 != 0;
+                let vk = wp.0 as u32;
+                if vk == 0x20 {
+                    state.selection.space(down);
+                }
+                if down {
+                    if vk == 0x1B {
+                        destroy = true;
+                    } else if mods & 5 == 0 {
+                        match vk {
+                            0x20 if mods & 2 == 0 && state.selection.can_confirm_space(repeat) => {
+                                state.outcome = Some(true);
+                                destroy = true;
+                            }
+                            0x0D if mods & 2 == 0 => {
+                                state.outcome = Some(true);
+                                destroy = true;
+                            }
+                            0x43 if mods & 2 != 0 => {
+                                state.outcome = Some(false);
+                                destroy = true;
+                            }
+                            0x50 if mods & 2 == 0 && !repeat => {
+                                state.show_pointer = !state.show_pointer
+                            }
+                            0x25 => state.selection.translate(-50, 0),
+                            0x27 => state.selection.translate(50, 0),
+                            0x26 => state.selection.translate(0, -50),
+                            0x28 => state.selection.translate(0, 50),
+                            _ => {}
+                        }
+                    } else if mods == 4 {
+                        match vk {
+                            0x25 => state.selection.resize(-10, 0),
+                            0x27 => state.selection.resize(10, 0),
+                            0x26 => state.selection.resize(0, -10),
+                            0x28 => state.selection.resize(0, 10),
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            WM_CLOSE | WM_DISPLAYCHANGE | WM_DPICHANGED => {
+                destroy = true;
+            }
+            WM_DESTROY => {
+                *LAST.lock() = Some((state.bounds, state.selection.region()));
+                HOST.store(0, Ordering::Release);
+                PostQuitMessage(0);
+            }
+            _ => {}
+        }
+        if !destroy {
+            invalidate_changes(hwnd, state, before);
+        }
+    }
+    if capture {
+        SetCapture(hwnd);
+    }
+    if release {
+        let _ = ReleaseCapture();
+    }
+    if destroy {
+        let _ = DestroyWindow(hwnd);
+    }
     LRESULT(0)
 }
 
