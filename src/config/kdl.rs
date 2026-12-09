@@ -245,7 +245,14 @@ struct Parser {
     i: usize,
     line: u32,
     col: u32,
+    /// How many `{` blocks are open around the current position.
+    depth: u32,
 }
+
+/// The deepest `{` nesting accepted. Blocks are parsed (and later decoded) recursively,
+/// so without a limit a deeply nested file overflows the stack and takes the window
+/// manager down on reload. Real configs nest a handful of levels.
+const MAX_BLOCK_DEPTH: u32 = 64;
 
 impl Parser {
     fn new(text: &str) -> Parser {
@@ -254,6 +261,7 @@ impl Parser {
             i: 0,
             line: 1,
             col: 1,
+            depth: 0,
         }
     }
 
@@ -421,6 +429,22 @@ impl Parser {
     /// Nodes up to the `}` that closes the block opened at `open` (not consumed), or to the
     /// end of the text at the top level.
     fn parse_nodes(&mut self, open: Option<Pos>) -> PResult<Vec<Node>> {
+        let Some(at) = open else {
+            return self.parse_nodes_inner(None);
+        };
+        if self.depth >= MAX_BLOCK_DEPTH {
+            return Self::err_at(
+                at,
+                format!("blocks are nested more than {MAX_BLOCK_DEPTH} levels deep"),
+            );
+        }
+        self.depth += 1;
+        let nodes = self.parse_nodes_inner(open);
+        self.depth -= 1;
+        nodes
+    }
+
+    fn parse_nodes_inner(&mut self, open: Option<Pos>) -> PResult<Vec<Node>> {
         let mut nodes = Vec::new();
         loop {
             self.skip_linespace()?;
@@ -1094,6 +1118,17 @@ mod tests {
             Ok(d) => d,
             Err(e) => panic!("parse error {} in {:?}", e, text),
         }
+    }
+
+    #[test]
+    fn deep_nesting_is_an_error_not_a_stack_overflow() {
+        let deep = format!("{}{}", "a {".repeat(100_000), "}".repeat(100_000));
+        let e = err(&deep);
+        assert!(e.message.contains("nested"), "{}", e.message);
+        let dropped = format!("/-{}{}", "a {".repeat(100_000), "}".repeat(100_000));
+        assert!(err(&dropped).message.contains("nested"));
+        let ok = format!("{}{}", "a {".repeat(60), "}".repeat(60));
+        assert!(parse(&ok).is_ok());
     }
 
     fn err(text: &str) -> SyntaxError {
