@@ -869,6 +869,8 @@ impl MessageLoop {
         unsafe {
             let mut msg = windows::Win32::UI::WindowsAndMessaging::MSG::default();
             while *running.lock() {
+                // Work queued while a modal loop ran on this thread lost its wake.
+                crate::input::dispatch::rewake_if_pending();
                 let ret = GetMessageW(&mut msg, None, 0, 0);
                 if ret.0 == 0 || ret.0 == -1 {
                     break;
