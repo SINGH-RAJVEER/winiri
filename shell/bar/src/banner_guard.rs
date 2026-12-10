@@ -34,15 +34,24 @@ pub fn want_suppressed(shell: &ShellState) -> bool {
 #[derive(Default)]
 struct Slot {
     guard: Option<BannerGuard>,
-    /// The last wish acted on.
+    /// What the config asks for (`want_suppressed`).
     wanted: bool,
+    /// The notification feed works and may read the toasts. Without it the
+    /// bar has nothing to pop up, so Windows' own banners must stay on.
+    feed_ok: bool,
     /// The owner is gone: never suppress again.
     closed: bool,
 }
 
+impl Slot {
+    fn target(&self) -> bool {
+        self.wanted && self.feed_ok && !self.closed
+    }
+}
+
 /// A shared handle to the guard.
 #[derive(Clone, Default)]
-pub struct BannerSlot(Arc<Mutex<Slot>>);
+pub struct BannerSlot(Arc<Mutex<Slot>>, Arc<Mutex<()>>);
 
 /// `main`'s handle: dropping it restores the banners for good.
 pub struct BannerOwner(BannerSlot);
@@ -57,21 +66,47 @@ impl BannerSlot {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Suppress (create the guard) or restore (drop it) when the wish
-    /// changes.  Returns at once; the registry work runs on a thread.
+    /// Suppress (create the guard) or restore (drop it) when the config's
+    /// wish changes.  Returns at once; the registry work runs on a thread.
     pub fn set_wanted(&self, want: bool) {
-        {
+        let changed = {
             let mut slot = self.lock();
-            if slot.closed || slot.wanted == want {
-                return;
-            }
-            slot.wanted = want;
+            !slot.closed && std::mem::replace(&mut slot.wanted, want) != want
+        };
+        if changed {
+            self.reconcile();
         }
+    }
+
+    /// Whether the notification feed is healthy (access granted, listing
+    /// works). Banners are only suppressed while it is.
+    pub fn set_feed_ok(&self, ok: bool) {
+        let changed = {
+            let mut slot = self.lock();
+            !slot.closed && std::mem::replace(&mut slot.feed_ok, ok) != ok
+        };
+        if changed {
+            self.reconcile();
+        }
+    }
+
+    /// Bring the guard in line with the latest wish, on a thread. Workers are
+    /// serialized and each one reads the wish when it runs, so a quick
+    /// off/on/off cannot leave an older worker undoing a newer one.
+    fn reconcile(&self) {
         let slot = self.clone();
         let spawned = std::thread::Builder::new()
             .name("banner-guard".into())
             .spawn(move || {
-                if !want {
+                let _serial = slot.1.lock().unwrap_or_else(|e| e.into_inner());
+                let (target, has_guard) = {
+                    let s = slot.lock();
+                    (s.target(), s.guard.is_some())
+                };
+                if target == has_guard {
+                    return;
+                }
+                if !target {
                     let guard = slot.lock().guard.take();
                     if guard.is_some() {
                         drop(guard);
@@ -82,9 +117,10 @@ impl BannerSlot {
                 match BannerGuard::suppress_all() {
                     Ok(guard) => {
                         let mut s = slot.lock();
-                        // The wish may have changed (or the shell quit) while
-                        // this ran; then the guard drops here and restores.
-                        if s.wanted && !s.closed && s.guard.is_none() {
+                        // The shell may have quit while this ran; then the
+                        // guard drops here and restores. A later change of
+                        // wish has its own worker queued behind this one.
+                        if !s.closed && s.guard.is_none() {
                             s.guard = Some(guard);
                             tracing::info!("notification banners: off");
                         }
@@ -100,7 +136,7 @@ impl BannerSlot {
     /// Turn off one more app's banner (an app the pop-ups saw first), if
     /// banners are being suppressed.  On a thread.
     pub fn suppress(&self, app_id: &str) {
-        if !self.lock().wanted {
+        if !self.lock().target() {
             return;
         }
         let (slot, app_id) = (self.clone(), app_id.to_string());

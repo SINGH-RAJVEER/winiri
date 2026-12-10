@@ -37,7 +37,7 @@ use gpui::{
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Shell::{SHQueryUserNotificationState, QUNS_ACCEPTS_NOTIFICATIONS};
 use winiri_shell_core::providers::notifications::{
-    Notification, Notifications, NotificationsCommand, NotificationsState,
+    Access, Notification, Notifications, NotificationsCommand, NotificationsState,
 };
 
 use crate::banner_guard::BannerSlot;
@@ -186,6 +186,9 @@ pub fn init(feed: &Entity<Feed<Notifications>>, banners: BannerSlot, cx: &mut Ap
 }
 
 fn on_state(state: &NotificationsState, banners: &BannerSlot, cx: &mut App) {
+    // Windows' banners are only replaced while the bar can actually read the
+    // toasts; with access denied there would be no notifications at all.
+    banners.set_feed_ok(state.access == Access::Allowed);
     let host = cx.global_mut::<PopupHost>();
     // Toasts gone from Windows' list (dismissed there) leave the stack.
     let before = host.stack.len();
