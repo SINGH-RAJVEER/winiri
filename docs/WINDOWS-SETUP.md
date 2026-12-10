@@ -1,10 +1,24 @@
 # Windows setup
 
-Winiri installs for the current user at `%LOCALAPPDATA%\Programs\Winiri`. Open
-**Winiri Settings** from Start to configure it. Winiri starts automatically the next
-time you sign in after a fresh install. To start it right away, open **Winiri**
-from Start. You can turn off **Start with Windows** in Winiri Settings.
-No administrator rights or additional UI runtime are required.
+Winiri installs for all users of the PC at `C:\Program Files\Winiri`. Setup asks for
+administrator rights once; Winiri itself runs as you, never as administrator, and does
+not prompt when it starts. (A future signed release uses this location to manage the
+windows of programs run as administrator, which Windows allows only for software
+installed under Program Files: see [Elevation](ELEVATION.md).) Without administrator
+rights, use the portable ZIP instead. Open **Winiri Settings** from Start to configure
+it. Winiri starts automatically the next time you sign in after a fresh install. To
+start it right away, open **Winiri** from Start. You can turn off **Start with
+Windows** in Winiri Settings; that choice is per user. No additional UI runtime is
+required.
+
+**Upgrading from a per-user installation (0.1.0 and earlier).** Setup installs the
+per-machine copy, then runs the old installation's own uninstaller silently. Your
+configuration in `%APPDATA%\winiri` stays, and **Start with Windows** keeps your
+choice (an enabled entry moves to the new location with its arguments). If the old
+uninstaller fails, setup rolls back and leaves the old installation in place. The
+migration applies to the account that runs setup: if someone else enters
+administrator credentials for you, a per-user copy in your account is left alone;
+remove it from Installed Apps.
 
 Setup asks what to install:
 
@@ -26,7 +40,7 @@ directory, not a replacement for your settings.
 Setup backs up verified legacy executables named `winiri.exe` and
 `winiri-ctl.exe` from `%USERPROFILE%\.local\bin`,
 then removes those two competing executables. It adds the canonical application
-directory to the current user's PATH without removing other entries or changing
+directory to the system PATH without removing other entries or changing
 the registry value kind. Open a new terminal for the PATH change. Existing
 terminals can use the full path to `winiri-ctl.exe`. An existing enabled Winiri Run
 entry is redirected only when its executable is verified as Winiri-owned; arguments
@@ -39,11 +53,11 @@ before changing directories.
 **Repair:** use Winiri's Modify action in Installed Apps, or rerun the retained
 `WiniriSetup.exe` in the recovery folder. Repair restores missing package files and
 refuses to replace modified files whose bytes no longer match the installation
-receipt. Uninstall removes package-owned files, its PATH entry and a Run entry
-that still targets the installed daemon. It preserves configuration, logs,
-snapshots, unknown files and recovery backups.
+receipt. Uninstall removes package-owned files, its PATH entry and the uninstalling
+account's Run entry if it still targets the installed daemon. It preserves
+configuration, logs, snapshots, unknown files and recovery backups.
 
-Recovery folders under `%LOCALAPPDATA%\winiri\setup-recovery` contain the setup
+Recovery folders under `%ProgramData%\Winiri\setup-recovery` contain the setup
 executable, exact PATH/startup preimages, a raw byte/type snapshot of the existing
 Installed Apps values, and previous package files/shortcuts. Keep them until you
 have validated the new version. They are intentionally retained after removal.
@@ -92,12 +106,13 @@ The qualified compiler's download/signature evidence is recorded in
 
 This creates deliberately non-runnable PE fixtures for this machine's architecture (and
 builds, without installing, a package for the other one). It builds and runs a distinct
-fixture installer with a unique Installed Apps ID, Start Menu group and HKCU
-`Software\Winiri\InstallerFixtures\<id>` registry subtree. The fixture compiler
-binds all migration, recovery and application paths to a newly owned marker
+fixture installer with a unique Installed Apps ID, all-users Start Menu group and
+`Software\Winiri\InstallerFixtures\<id>` registry subtrees (HKLM for its system PATH,
+HKCU for its startup entry). It runs elevated: setup is per machine. The fixture
+compiler binds all migration, recovery and application paths to a newly owned marker
 directory. Production installers do not accept fixture redirection parameters.
 The test retains filesystem evidence under `.scratch\windows-setup-<id>` and
-checks that the actual account PATH and Winiri startup value remain exact.
+checks that the actual user and system PATH and the Winiri startup value remain exact.
 The private-desktop preview additionally exercises the native Welcome, destination
 and Ready pages with their actual Next buttons, captures only those setup windows
 using `PrintWindow`, and closes only the processes it started. It never clicks
@@ -111,11 +126,11 @@ An interactive final installation uses `WiniriSetup-<version>-<arch>-<commit>.ex
 For an already reviewed unattended installation:
 
 ```powershell
-& .\WiniriSetup-0.1.0-arm64-<commit>.exe /CURRENTUSER /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /LOG="C:\path\setup.log"
+& .\WiniriSetup-0.1.0-arm64-<commit>.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /LOG="C:\path\setup.log"
 ```
 
-The same flags apply to repair; add `/REPAIR`. Use the Installed Apps removal
-action for uninstall. Setup never offers a post-install daemon launch. Fixture
-tests exercise real registry APIs under their dedicated branch; production
-`HKCU\Environment` and the actual `Run` entry are deliberately left untouched
-until the final installation is reviewed.
+Run it from an elevated prompt. The same flags apply to repair; add `/REPAIR`. Use the
+Installed Apps removal action for uninstall. Setup never offers a post-install daemon
+launch. Fixture tests exercise real registry APIs under their dedicated branches; the
+production system PATH, `HKCU\Environment` and the actual `Run` entry are deliberately
+left untouched until the final installation is reviewed.

@@ -78,7 +78,7 @@ cargo build --release
 .\target\release\winiri.exe
 ```
 
-The build produces `winiri.exe` (the window manager), `winiri-ctl.exe` (the command-line client), and `winiri-settings.exe` (native configuration). Open Settings to configure Winiri before starting window management. You can also build a per-user installer with Start Menu shortcuts, repair, and removal. See [Windows setup](docs/WINDOWS-SETUP.md).
+The build produces `winiri.exe` (the window manager), `winiri-ctl.exe` (the command-line client), and `winiri-settings.exe` (native configuration). Open Settings to configure Winiri before starting window management. You can also build an installer (for all users, under Program Files) with Start Menu shortcuts, repair, and removal. See [Windows setup](docs/WINDOWS-SETUP.md).
 
 A tray icon appears. New tiled windows fill the monitor's work area and join the workspace's scrollable strip. To quit, run `winiri-ctl quit`, use the tray menu, or press `Win+Shift+E`. Change **Start with Windows** in Winiri Settings, or enable it for a portable build with `winiri.exe --register-autostart`.
 

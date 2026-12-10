@@ -78,6 +78,11 @@ function Run-Setup([string]$Exe, [string[]]$SetupArgs, [string]$Log, [bool]$Succ
 
 # This assertion is the initial RED gate: the package feature must exist before it can pass.
 Assert (Test-Path -LiteralPath $packager -PathType Leaf) 'Windows setup packaging is not implemented.'
+# Setup installs per machine (PrivilegesRequired=admin): run this from an elevated PowerShell.
+# GitHub's Windows runners are elevated already.
+$principal = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
+Assert ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) 'The per-machine setup test must run elevated (Run as administrator).'
+$machineEnvironmentPath = 'SYSTEM\CurrentControlSet\Control\Session Manager\Environment'
 $id = [Guid]::NewGuid().ToString('N')
 if (-not $EvidenceRoot) { $EvidenceRoot = Join-Path $repo ('.scratch\windows-setup-' + $id) }
 $root = [IO.Path]::GetFullPath($EvidenceRoot)
@@ -86,11 +91,14 @@ New-Item -ItemType Directory -Path $root | Out-Null
 [IO.File]::WriteAllText((Join-Path $root '.winiri-setup-fixture'), $id)
 $regPath = 'Software\Winiri\InstallerFixtures\' + $id
 $realEnvironment = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment')
+$realMachineEnvironment = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($machineEnvironmentPath)
 $realRun = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Microsoft\Windows\CurrentVersion\Run')
 $realPathBefore = Snapshot-Value $realEnvironment 'Path'
+$realMachinePathBefore = Snapshot-Value $realMachineEnvironment 'Path'
 $realStartupBefore = Snapshot-Value $realRun 'winiri'
-if ($realEnvironment) { $realEnvironment.Close() }; if ($realRun) { $realRun.Close() }
-$menu = Join-Path ([Environment]::GetFolderPath('Programs')) ('Winiri Setup Test ' + $id)
+if ($realEnvironment) { $realEnvironment.Close() }; if ($realMachineEnvironment) { $realMachineEnvironment.Close() }; if ($realRun) { $realRun.Close() }
+# Per machine: the Start Menu entries are in the all-users Programs folder.
+$menu = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) ('Winiri Setup Test ' + $id)
 $key = $null
 $isArm = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture -eq 'Arm64'
 $nativeTarget = if ($isArm) { 'aarch64-pc-windows-msvc' } else { 'x86_64-pc-windows-msvc' }
@@ -114,7 +122,8 @@ try {
     [IO.File]::WriteAllText($config, "// Keep comments and Unicode $unicode`r`ninclude `"custom.kdl`"`r`n")
     [IO.File]::WriteAllText($include, "// untouched included rules`r`n")
     $configHash = Hash $config; $includeHash = Hash $include
-    $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($regPath + '\Environment')
+    # The fixture's system PATH lives under HKLM, as the real one does; startup stays per user.
+    $key = [Microsoft.Win32.Registry]::LocalMachine.CreateSubKey($regPath + '\Environment')
     $pathBefore = '%USERPROFILE%\tools;;C:\Other Tools;'
     $key.SetValue('Path', $pathBefore, [Microsoft.Win32.RegistryValueKind]::ExpandString)
     $key.Close()
@@ -149,12 +158,12 @@ try {
     $setupArgs = @(('/DIR="' + $app + '"'))
     $uninstaller = Join-Path $app '.setup\unins000.exe'
     $appsKeyPath = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\Winiri.Setup.Test.' + $id + '_is1'
-    $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($appsKeyPath)
+    $key = [Microsoft.Win32.Registry]::LocalMachine.CreateSubKey($appsKeyPath)
     $key.SetValue('InstallLocation', (Join-Path $root 'previous install'), [Microsoft.Win32.RegistryValueKind]::String)
     $key.Close(); $key = $null
     Run-Setup $package.Setup $setupArgs (Join-Path $root 'different-install-location.log') $false
     Assert (-not (Test-Path -LiteralPath (Join-Path $app 'winiri.exe'))) 'Setup created a competing installation at a second directory.'
-    [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($appsKeyPath, $false)
+    [Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($appsKeyPath, $false)
     New-Item -ItemType Directory -Path $menu -Force | Out-Null
     $foreignShortcut = Join-Path $menu 'Winiri.lnk'
     [IO.File]::WriteAllText($foreignShortcut, 'unrelated pre-existing shortcut')
@@ -181,7 +190,7 @@ try {
     Assert ((Hash (Join-Path $recovery 'legacy\winiri.exe')) -ceq $legacyDaemonHash) 'Missing original daemon backup.'
     Assert ((Hash (Join-Path $recovery 'legacy\winiri-ctl.exe')) -ceq $legacyCtlHash) 'Missing original CLI backup.'
     Assert ((Hash (Join-Path $recovery 'WiniriSetup.exe')) -ceq (Hash $package.Setup)) 'Recoverable setup copy differs.'
-    $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($regPath + '\Environment')
+    $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($regPath + '\Environment')
     Assert ($key.GetValueKind('Path') -eq [Microsoft.Win32.RegistryValueKind]::ExpandString) 'PATH type was changed.'
     Assert ($key.GetValue('Path', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames) -ceq ($pathBefore + $app)) 'Unrelated PATH entries or delimiters changed.'
     $key.Close()
@@ -195,17 +204,18 @@ try {
     Assert ((Hash $config) -ceq $configHash -and (Hash $include) -ceq $includeHash) 'Setup changed configuration.'
     $uninstaller = Join-Path $app '.setup\unins000.exe'
     Assert (Test-Path -LiteralPath $uninstaller) 'Uninstaller missing.'
-    $installedKey = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Microsoft\Windows\CurrentVersion\Uninstall\Winiri.Setup.Test.' + $id + '_is1')
-    Assert ($null -ne $installedKey) 'Installed Apps entry missing.'
+    $installedKey = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('Software\Microsoft\Windows\CurrentVersion\Uninstall\Winiri.Setup.Test.' + $id + '_is1')
+    Assert ($null -ne $installedKey) 'Installed Apps entry missing (per machine, under HKLM).'
+    Assert ($null -eq [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($appsKeyPath)) 'Per-machine setup registered itself per user.'
     Assert ($installedKey.GetValue('DisplayVersion') -ceq '0.1.0') 'Installed Apps version mismatch.'
     Assert ($installedKey.GetValue('ModifyPath').Contains('WiniriSetup.exe')) 'Installed Apps Repair entry missing.'
     $installedKey.Close()
-    $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($appsKeyPath)
+    $key = [Microsoft.Win32.Registry]::LocalMachine.CreateSubKey($appsKeyPath)
     $key.SetValue('FixturePreimage', [byte[]]@(0, 1, 255), [Microsoft.Win32.RegistryValueKind]::Binary)
     $key.SetValue('FixtureString', $unicode, [Microsoft.Win32.RegistryValueKind]::ExpandString)
     $key.Close(); $key = $null
     $pathAfterPreRepair = $pathBefore + $app + ';C:\Before Repair'
-    $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($regPath + '\Environment')
+    $key = [Microsoft.Win32.Registry]::LocalMachine.CreateSubKey($regPath + '\Environment')
     $key.SetValue('Path', $pathAfterPreRepair, [Microsoft.Win32.RegistryValueKind]::ExpandString)
     $key.Close(); $key = $null
 
@@ -220,7 +230,7 @@ try {
     Run-Setup (Join-Path $recovery 'WiniriSetup.exe') ($setupArgs + '/REPAIR') (Join-Path $root 'repair.log')
     Assert ((Hash (Join-Path $app 'winiri-settings.exe')) -ceq (Hash (Join-Path $bin 'winiri-settings.exe'))) 'Repair failed to restore settings.'
     Assert ([IO.File]::ReadAllText((Join-Path $app 'keep-user-file.txt')) -ceq 'keep exact bytes') 'Repair deleted unknown files.'
-    $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($regPath + '\Environment')
+    $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($regPath + '\Environment')
     Assert ($key.GetValue('Path', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames) -ceq $pathAfterPreRepair) 'Repair duplicated the canonical PATH entry or lost a prior unrelated PATH edit.'
     $key.Close(); $key = $null
     $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($regPath + '\Run')
@@ -244,10 +254,10 @@ try {
     Assert ($sameVersionInstalled.version -ceq '0.1.0' -and $sameVersionInstalled.build_commit -ceq 'abcdef1234567890') 'Same-version upgrade lost the new source identity.'
     $sameVersionReceipt = Read-Ini (Join-Path $app '.setup\installed.ini')
     Assert ($sameVersionReceipt['package']['build_commit'] -ceq 'abcdef1234567890') 'Same-version receipt retained the previous source commit.'
-    $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($appsKeyPath)
+    $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($appsKeyPath)
     Assert ($key.GetValue('DisplayVersion') -ceq '0.1.0') 'Same-version upgrade changed the product version.'
     $key.Close(); $key = $null
-    $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($regPath + '\Environment')
+    $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($regPath + '\Environment')
     Assert ($key.GetValueKind('Path') -eq [Microsoft.Win32.RegistryValueKind]::ExpandString -and $key.GetValue('Path', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames) -ceq $pathAfterPreRepair) 'Same-version upgrade changed PATH bytes/type or duplicated the application entry.'
     $key.Close(); $key = $null
     $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($regPath + '\Run')
@@ -274,7 +284,7 @@ try {
     Assert ((Hash $config) -ceq $configHash -and (Hash $include) -ceq $includeHash) 'Uninstall changed configuration.'
     Assert (Test-Path -LiteralPath (Join-Path $recovery 'legacy\winiri.exe')) 'Uninstall removed recovery backups.'
     Assert ([IO.File]::ReadAllText((Join-Path $menu 'keep-menu-item.txt')) -ceq 'unrelated menu item') 'Uninstall removed unrelated menu content.'
-    $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($regPath + '\Environment')
+    $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($regPath + '\Environment')
     Assert ($key.GetValue('Path', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames) -ceq ($pathBefore + 'C:\Before Repair')) 'Uninstall lost an unrelated PATH edit made before repair or upgrade.'
     $key.Close(); $key = $null
 
@@ -299,7 +309,7 @@ try {
     $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($regPath + '\Run')
     Assert ($key.GetValue('winiri') -ceq '"C:\Unknown\other.exe" --keep') 'Unknown startup target changed.'
     $key.Close(); $key = $null
-    $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($regPath + '\Environment')
+    $key = [Microsoft.Win32.Registry]::LocalMachine.CreateSubKey($regPath + '\Environment')
     $key.SetValue('Path', $pathBefore, [Microsoft.Win32.RegistryValueKind]::String)
     $key.Close(); $key = $null
     $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($regPath + '\Run')
@@ -310,7 +320,7 @@ try {
     Assert ($key.GetValue('winiri', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames) -ceq ('"' + (Join-Path $app 'winiri.exe') + '" --config "' + $config + '"')) 'Startup target or arguments were not migrated.'
     Assert ($key.GetValueKind('winiri') -eq [Microsoft.Win32.RegistryValueKind]::ExpandString) 'Startup registry kind changed.'
     $key.Close(); $key = $null
-    $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($regPath + '\Environment')
+    $key = [Microsoft.Win32.Registry]::LocalMachine.CreateSubKey($regPath + '\Environment')
     Assert ($key.GetValueKind('Path') -eq [Microsoft.Win32.RegistryValueKind]::String) 'REG_SZ PATH kind was changed.'
     $key.SetValue('Path', ($pathBefore + $app + ';C:\New Tools'), [Microsoft.Win32.RegistryValueKind]::String)
     $key.Close(); $key = $null
@@ -319,7 +329,7 @@ try {
     Assert ($null -eq $key.GetValue('winiri')) 'Uninstall left an owned broken startup target.'
     Assert ($key.GetValue('OtherApp') -ceq '"C:\Keep\other.exe" --unchanged') 'Uninstall changed unrelated startup.'
     $key.Close(); $key = $null
-    $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($regPath + '\Environment')
+    $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($regPath + '\Environment')
     Assert ($key.GetValue('Path') -ceq ($pathBefore + 'C:\New Tools')) ('Uninstall lost a later unrelated PATH edit. Actual: ' + $key.GetValue('Path'))
     Assert ($key.GetValueKind('Path') -eq [Microsoft.Win32.RegistryValueKind]::String) 'Uninstall changed REG_SZ PATH kind.'
     $key.Close(); $key = $null
@@ -340,6 +350,65 @@ try {
     Run-Setup $uninstaller @() (Join-Path $root 'wm-only-uninstall.log')
     Assert (-not (Test-Path -LiteralPath (Join-Path $app 'winiri.exe'))) 'Winiri-only uninstall left the daemon.'
 
+    # A per-user installation (0.1.0 and earlier) is replaced: setup runs its uninstaller after
+    # installing, and Start with Windows keeps the user's choice. A stand-in uninstaller records
+    # how it was called and removes what the real one owns: its registration and startup entry.
+    $perUser = Join-Path $root 'Local Programs\Winiri per user'
+    New-Item -ItemType Directory -Path $perUser -Force | Out-Null
+    $perUserUninstaller = Join-Path $perUser 'unins000.cmd'
+    $perUserCalls = Join-Path $root 'per-user-uninstaller-calls.txt'
+    function Register-PerUserInstall([bool]$Removes) {
+        $body = "@echo off`r`necho %*>> `"$perUserCalls`"`r`n"
+        if ($Removes) {
+            $body += "reg delete `"HKCU\$appsKeyPath`" /f >nul`r`n"
+            $body += "reg delete `"HKCU\$regPath\Run`" /v winiri /f >nul 2>nul`r`n"
+            $body += "exit /b 0`r`n"
+        } else { $body += "exit /b 5`r`n" }
+        [IO.File]::WriteAllText($perUserUninstaller, $body, [Text.Encoding]::ASCII)
+        $perUserKey = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($appsKeyPath)
+        $perUserKey.SetValue('InstallLocation', $perUser + '\', [Microsoft.Win32.RegistryValueKind]::String)
+        $perUserKey.SetValue('UninstallString', '"' + $perUserUninstaller + '"', [Microsoft.Win32.RegistryValueKind]::String)
+        $perUserKey.Close()
+    }
+    function Get-Startup {
+        $runKey = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($regPath + '\Run')
+        try { $runKey.GetValue('winiri', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames) } finally { $runKey.Close() }
+    }
+
+    # Enabled startup moves to the per-machine daemon with its arguments.
+    Register-PerUserInstall $true
+    $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($regPath + '\Run')
+    $key.SetValue('winiri', ('"' + (Join-Path $perUser 'winiri.exe') + '" --config "' + $config + '"'), [Microsoft.Win32.RegistryValueKind]::String)
+    $key.Close(); $key = $null
+    Run-Setup $package.Setup $setupArgs (Join-Path $root 'migrate-per-user-enabled.log')
+    Assert ((Hash (Join-Path $app 'winiri.exe')) -ceq (Hash (Join-Path $bin 'winiri.exe'))) 'Migration did not install the per-machine daemon.'
+    Assert ((Get-Content -LiteralPath $perUserCalls -Raw) -match '/VERYSILENT') 'The per-user uninstaller was not run silently.'
+    Assert ($null -eq [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($appsKeyPath)) 'The per-user registration remains.'
+    Assert ((Get-Startup) -ceq ('"' + (Join-Path $app 'winiri.exe') + '" --config "' + $config + '"')) 'Migration did not keep enabled startup and its arguments.'
+    Assert ((Hash $config) -ceq $configHash -and (Hash $include) -ceq $includeHash) 'Migration changed configuration.'
+    Run-Setup $uninstaller @() (Join-Path $root 'migrate-enabled-uninstall.log')
+
+    # Disabled startup stays disabled.
+    Register-PerUserInstall $true
+    Run-Setup $package.Setup $setupArgs (Join-Path $root 'migrate-per-user-disabled.log')
+    Assert ($null -eq [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($appsKeyPath)) 'The per-user registration remains (disabled startup).'
+    Assert ($null -eq (Get-Startup)) 'Migration enabled startup the user had turned off.'
+    Run-Setup $uninstaller @() (Join-Path $root 'migrate-disabled-uninstall.log')
+
+    # A per-user uninstaller that fails leaves everything as it was.
+    Register-PerUserInstall $false
+    Run-Setup $package.Setup $setupArgs (Join-Path $root 'migrate-per-user-refused.log') $false
+    Assert (-not (Test-Path -LiteralPath (Join-Path $app 'winiri.exe'))) 'A failed migration left the per-machine daemon installed.'
+    Assert ($null -ne [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($appsKeyPath)) 'A failed migration lost the per-user registration.'
+    Assert ($null -eq [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($appsKeyPath)) 'A failed migration left a per-machine registration.'
+    Assert ($null -eq (Get-Startup)) 'A failed migration changed startup.'
+
+    # A per-user installation without its uninstaller is refused before anything changes.
+    Remove-Item -LiteralPath $perUserUninstaller
+    Run-Setup $package.Setup $setupArgs (Join-Path $root 'migrate-per-user-missing.log') $false
+    Assert (-not (Test-Path -LiteralPath (Join-Path $app 'winiri.exe'))) 'A missing per-user uninstaller did not stop setup.'
+    [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($appsKeyPath, $false)
+
     # The same source builds the other architecture and rejects mixed component architectures.
     foreach ($name in @('winiri.exe', 'winiri-ctl.exe')) { Copy-Item -LiteralPath (Join-Path $recovery ('legacy\' + $name)) -Destination (Join-Path $legacy $name) }
     foreach ($name in @('winiri.exe', 'winiri-ctl.exe', 'winiri-settings.exe', 'winiri-shell.exe')) { New-PeFixture (Join-Path $bin $name) $otherMachine 3 }
@@ -348,21 +417,26 @@ try {
     Assert (Test-Path -LiteralPath $otherPackage.Setup) 'Other architecture package build failed.'
     New-PeFixture (Join-Path $bin 'winiri-settings.exe') $nativeMachine 3
     Assert-Throws { & $packager @otherArgs } 'PE machine'
-    $summary = [ordered]@{ fixture_id = $id; root = $root; passed = $true; scenarios = @('ARM64 package', 'x64 package', 'mixed-PE rejection', 'Winiri-only install, adding and removing the shell, unknown shell preserved', 'spaces/Unicode install', 'exact manifest hashes', 'legacy migration/backups', 'PATH REG_SZ/REG_EXPAND_SZ preservation', 'later PATH edit preserved on removal', 'startup enabled on install', 'disabled startup preservation', 'enabled startup migration', 'repair from retained installer', 'same-version/new-commit upgrade', '0.1.0 to 0.1.1 upgrade', 'raw Installed Apps byte/type backups', 'unknown legacy/destination/startup/shortcut/metadata refusal', 'second installation directory refused', 'modified payload refusal/preservation', 'uninstall preserves configuration/user files/backups'); production_registration_mutations = $false }
+    $summary = [ordered]@{ fixture_id = $id; root = $root; passed = $true; scenarios = @('per-machine install (HKLM registration, system PATH, all-users Start Menu)', 'per-user installation migrated with enabled startup and its arguments', 'per-user migration keeps disabled startup', 'failed per-user uninstaller rolls setup back', 'missing per-user uninstaller refused', 'ARM64 package', 'x64 package', 'mixed-PE rejection', 'Winiri-only install, adding and removing the shell, unknown shell preserved', 'spaces/Unicode install', 'exact manifest hashes', 'legacy migration/backups', 'PATH REG_SZ/REG_EXPAND_SZ preservation', 'later PATH edit preserved on removal', 'startup enabled on install', 'disabled startup preservation', 'enabled startup migration', 'repair from retained installer', 'same-version/new-commit upgrade', '0.1.0 to 0.1.1 upgrade', 'raw Installed Apps byte/type backups', 'unknown legacy/destination/startup/shortcut/metadata refusal', 'second installation directory refused', 'modified payload refusal/preservation', 'uninstall preserves configuration/user files/backups'); production_registration_mutations = $false }
 } finally {
     if ($key) { $key.Close() }
     if (Get-Variable uninstaller -ErrorAction SilentlyContinue) {
         if (Test-Path -LiteralPath ([IO.Path]::ChangeExtension($uninstaller, '.dat')) -PathType Leaf) { Run-Setup $uninstaller @() (Join-Path $root 'cleanup-uninstall.log') }
     }
     $currentEnvironment = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment')
+    $currentMachineEnvironment = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($machineEnvironmentPath)
     $currentRun = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Microsoft\Windows\CurrentVersion\Run')
     $realPathAfter = Snapshot-Value $currentEnvironment 'Path'
+    $realMachinePathAfter = Snapshot-Value $currentMachineEnvironment 'Path'
     $realStartupAfter = Snapshot-Value $currentRun 'winiri'
-    if ($currentEnvironment) { $currentEnvironment.Close() }; if ($currentRun) { $currentRun.Close() }
+    if ($currentEnvironment) { $currentEnvironment.Close() }; if ($currentMachineEnvironment) { $currentMachineEnvironment.Close() }; if ($currentRun) { $currentRun.Close() }
     Assert ($realPathBefore -ceq $realPathAfter) 'PRODUCTION USER PATH WAS CHANGED.'
+    Assert ($realMachinePathBefore -ceq $realMachinePathAfter) 'PRODUCTION SYSTEM PATH WAS CHANGED.'
     Assert ($realStartupBefore -ceq $realStartupAfter) 'PRODUCTION WINIRI STARTUP WAS CHANGED.'
-    # Preserve logs, recovery bytes and fixture evidence. The test owns exactly this registry branch.
+    # Preserve logs, recovery bytes and fixture evidence. The test owns exactly these registry branches.
     [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($regPath, $false)
+    [Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($regPath, $false)
+    [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree('Software\Microsoft\Windows\CurrentVersion\Uninstall\Winiri.Setup.Test.' + $id + '_is1', $false)
     $menuKeepFile = Join-Path $menu 'keep-menu-item.txt'
     if ((Test-Path -LiteralPath $menuKeepFile -PathType Leaf) -and [IO.File]::ReadAllText($menuKeepFile) -ceq 'unrelated menu item') { Remove-Item -LiteralPath $menuKeepFile }
     if ((Test-Path -LiteralPath $menu -PathType Container) -and @(Get-ChildItem -LiteralPath $menu -Force).Count -eq 0) { [IO.Directory]::Delete($menu, $false) }
