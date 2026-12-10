@@ -87,7 +87,7 @@ jobs:
         run: cargo build --release -j 2 --locked
 
       - name: Share binaries with the live job (no second Cargo build)
-        if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:
           name: live-binaries-${{ matrix.target }}
@@ -99,7 +99,12 @@ jobs:
 
   live:
     name: Experimental live desktop (${{ matrix.target }})
-    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    # Manual runs only. On pull requests it failed the same ~67 gates (x64) and ~115 (ARM64)
+    # whatever the change, because the hosted images keep taking the foreground (a WSL install
+    # prompt every 30 s, paging-file notices), and it cost about 50 minutes per runner. The
+    # interactive-desktop cycle on a real machine is the live gate; run this one from the
+    # Actions tab when a hosted-runner result is wanted.
+    if: github.event_name == 'workflow_dispatch'
     needs: build
     runs-on: ${{ matrix.os }}
     continue-on-error: true

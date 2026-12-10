@@ -8,7 +8,10 @@
   `-D warnings`, test, and build release binaries, with locked dependencies and
   two Cargo workers. There is no redundant ARM cross-build. Identical `RUSTFLAGS`
   across check/test/build avoid flag-induced rebuilds.
-- **live**: experimental, `continue-on-error`, PRs and manual CI dispatch only.
+- **live**: experimental, `continue-on-error`, manual CI dispatch only (run CI from
+  the Actions tab). It used to run on every PR, but the hosted images kept taking
+  the foreground (a WSL install prompt relaunched every 30 s by the provisioning
+  agent, paging-file notices) and it failed the same gates whatever the change.
   Downloads the matching build job's binaries instead of compiling again. Uses
   Windows PowerShell 5.1/.NET Framework (the harness embeds C# WinForms code).
   Artifacts are uploaded even on failure or a desktop skip.
