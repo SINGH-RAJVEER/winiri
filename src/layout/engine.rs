@@ -9133,6 +9133,11 @@ impl TilingEngine {
     /// Pass `None` to disable the threshold.
     pub fn set_auto_tile_threshold(&mut self, threshold: Option<usize>) {
         self.auto_tile_threshold = threshold;
+        if threshold.is_none() {
+            // The layout pass only recomputes the zoom while a threshold is set, so
+            // turning it off must drop the zoom it left behind.
+            self.auto_tile_zoom = None;
+        }
     }
 
     /// Return the current auto-tile threshold, or `None` if disabled.
@@ -16317,6 +16322,15 @@ mod tests {
             z
         );
         assert!(z > 0.0, "zoom must be positive");
+    }
+
+    #[test]
+    fn test_disabling_the_auto_tile_threshold_drops_its_zoom() {
+        let mut engine = make_engine();
+        engine.set_auto_tile_threshold(Some(2));
+        engine.auto_tile_zoom = Some(0.5);
+        engine.set_auto_tile_threshold(None);
+        assert_eq!(engine.auto_tile_zoom(), None);
     }
 
     #[test]
