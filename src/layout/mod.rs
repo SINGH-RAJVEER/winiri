@@ -675,7 +675,9 @@ impl Monitor {
                         // The most recent window that is still on this workspace: the ring
                         // spans every workspace, so its head may well live elsewhere.
                         let mru_here = self.focus_ring.iter_mru().find_map(|wid| {
-                            workspace.find_window_column(wid).map(|col| (col, Some(wid)))
+                            workspace
+                                .find_window_column(wid)
+                                .map(|col| (col, Some(wid)))
                         });
                         if num_cols == 0 {
                             None

@@ -5484,7 +5484,10 @@ overview { backdrop-color \"#000000\" }",
         assert_eq!(decode_config_bytes(&be).unwrap(), "ab");
         let mut cut = utf16.clone();
         cut.push(b'x');
-        assert!(decode_config_bytes(&cut).is_err(), "an orphan byte is not dropped");
+        assert!(
+            decode_config_bytes(&cut).is_err(),
+            "an orphan byte is not dropped"
+        );
         let err = decode_config_bytes(b"layout \xFF").unwrap_err();
         assert!(err.contains("UTF-8"), "{}", err);
         // A BOM at the start of a config does not hide its first section.

@@ -17930,8 +17930,18 @@ mod tests {
         engine.register_monitor(a, Rect::new(0, 0, 1920, 1080), Rect::new(0, 0, 1920, 1040));
 
         assert_eq!(where_is(&engine, 101), Some((a, 0, 0)));
-        assert_eq!(where_is(&engine, 102), None, "the closed window has no tile");
-        let ws = engine.monitors().get(&a).unwrap().workspaces.get(&0).unwrap();
+        assert_eq!(
+            where_is(&engine, 102),
+            None,
+            "the closed window has no tile"
+        );
+        let ws = engine
+            .monitors()
+            .get(&a)
+            .unwrap()
+            .workspaces
+            .get(&0)
+            .unwrap();
         assert_eq!(ws.columns.len(), 1);
     }
 
