@@ -1,7 +1,8 @@
 //! The network module (one glyph: Ethernet, the Wi-Fi signal, off or
 //! disconnected; the warning colour without internet) and its panel (the
 //! Wi-Fi and Mobile hotspot switches, the connected network with Disconnect,
-//! the scanned networks).
+//! the scanned networks, or the saved ones when Windows hides nearby networks
+//! without location access).
 //! Data: the network provider's [`NetworkState`]. The panel asks for a scan
 //! when it opens (`panel::PanelKind::opening`).
 
@@ -227,43 +228,27 @@ pub fn panel_body(
         );
     }
 
-    if wifi.names_hidden {
-        body = body
-            .child(
-                div()
-                    .px(theme.space_md)
-                    .text_color(theme.fg_muted)
-                    .child("Turn on location access to list Wi-Fi networks"),
-            )
-            .child(
-                control(theme, "location", &ids.next(cx))
-                    .text_color(theme.link)
-                    .on_click(|_, _, cx| {
-                        popup::open_uri(LOCATION_SETTINGS);
-                        panel::close(cx);
-                    })
-                    .child(icons::icon(icons::SETTINGS, theme.icon_size))
-                    .child("Location settings"),
-            );
-        return body.into_any_element();
-    }
-
+    // Without location access the list is the saved networks, not a scan.
+    let saved_only = wifi.names_hidden;
     let others: Vec<&WifiNetwork> = wifi.networks.iter().filter(|n| !n.connected).collect();
     body = body.child(caption(
         theme,
-        if wifi.scanning {
+        if saved_only {
+            "Saved networks"
+        } else if wifi.scanning {
             "Scanning for networks…"
         } else {
             "Available networks"
         },
     ));
-    if others.is_empty() && !wifi.scanning {
-        body = body.child(
-            div()
-                .px(theme.space_md)
-                .text_color(theme.fg_muted)
-                .child("No networks found"),
-        );
+    if others.is_empty() && (saved_only || !wifi.scanning) {
+        body = body.child(div().px(theme.space_md).text_color(theme.fg_muted).child(
+            if saved_only {
+                "No other saved networks"
+            } else {
+                "No networks found"
+            },
+        ));
     }
     let mut list = div()
         .id("networks")
@@ -285,10 +270,13 @@ pub fn panel_body(
                     }
                     RowAction::None => {}
                 })
-                .child(icons::icon(
-                    icons::wifi(WifiIcon::Signal(n.signal)),
-                    theme.icon_size,
-                ))
+                .child(if saved_only {
+                    // In range or not: no signal to show.
+                    icons::icon(icons::wifi(WifiIcon::Signal(100)), theme.icon_size)
+                        .text_color(theme.fg_dim)
+                } else {
+                    icons::icon(icons::wifi(WifiIcon::Signal(n.signal)), theme.icon_size)
+                })
                 .child(
                     div()
                         .flex_1()
@@ -296,7 +284,7 @@ pub fn panel_body(
                         .truncate()
                         .child(SharedString::from(n.ssid.clone())),
                 )
-                .when(n.known, |d| {
+                .when(n.known && !saved_only, |d| {
                     d.child(
                         div()
                             .text_size(theme.text_size_small)
@@ -311,7 +299,23 @@ pub fn panel_body(
                 }),
         );
     }
-    body.child(list).into_any_element()
+    body = body.child(list);
+    if saved_only {
+        // Windows shows nearby networks to desktop apps only with location
+        // access; there is no other way to list them.
+        body = body.child(
+            control(theme, "location", &ids.next(cx))
+                .text_size(theme.text_size_small)
+                .text_color(theme.fg_muted)
+                .on_click(|_, _, cx| {
+                    popup::open_uri(LOCATION_SETTINGS);
+                    panel::close(cx);
+                })
+                .child(div().flex_1().child("Nearby networks need location access"))
+                .child(div().text_color(theme.link).child("Settings")),
+        );
+    }
+    body.into_any_element()
 }
 
 fn status_row(
