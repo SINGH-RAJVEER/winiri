@@ -17,6 +17,13 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `winiri.exe`, `winiri-ctl.exe`, `winiri-settings.exe`, `winiri-shell.exe`, the installer
   and its uninstaller, and the installer manifest names the signer. Without one, releases
   stay unsigned and the run says so.
+- The installer installs Winiri for all users under `C:\Program Files\Winiri`, with one
+  administrator prompt during setup ([#2](https://github.com/SINGH-RAJVEER/winiri/issues/2)).
+  Winiri still runs as you and never prompts when it starts. The command-line directory
+  goes on the system PATH; Start with Windows stays a per-user choice. Setup replaces a
+  per-user installation (0.1.0 and earlier) by running its uninstaller, keeping your
+  configuration and your Start with Windows choice. Without administrator rights, use the
+  portable ZIP.
 - Tiled windows lose the minimize, maximize and close buttons on their native title bar,
   since Winiri lays them out and the keyboard closes, floats and maximizes them. It is on by
   default; switch it off in Settings (Layout → Title bars) or with

@@ -10,9 +10,12 @@
 #ifdef Fixture
   #define ProductId "Winiri.Setup.Test." + FixtureId
   #define MenuGroup "Winiri Setup Test " + FixtureId
+  ; Fixture per-user "uninstallers" finish at once; a refusing one should fail the test quickly.
+  #define PerUserUninstallWaitMs "10000"
 #else
   #define ProductId "Winiri.Native"
   #define MenuGroup "Winiri"
+  #define PerUserUninstallWaitMs "60000"
 #endif
 
 [Setup]
@@ -26,7 +29,12 @@ AppSupportURL=https://github.com/SINGH-RAJVEER/winiri/issues
 AppUpdatesURL=https://github.com/SINGH-RAJVEER/winiri/releases
 SetupIconFile=..\..\resources\winiri.ico
 VersionInfoVersion={#ProductVersion}
-PrivilegesRequired=lowest
+; Per-machine (#2): a uiAccess winiri.exe only starts from a secure location such as
+; Program Files, so Winiri is always installed for all users, with one UAC prompt here.
+PrivilegesRequired=admin
+; Autostart stays per user (HKCU Run, which Winiri Settings toggles) and the old
+; %USERPROFILE%\.local\bin and per-user installations are migrated for the installing account.
+UsedUserAreasWarning=no
 #if PackageArch == "arm64"
 ArchitecturesAllowed=arm64
 ArchitecturesInstallIn64BitMode=arm64
@@ -37,7 +45,7 @@ ArchitecturesInstallIn64BitMode=x64compatible
 #ifdef Fixture
 DefaultDirName={#FixtureRoot}\Programs\Winiri
 #else
-DefaultDirName={localappdata}\Programs\Winiri
+DefaultDirName={autopf}\Winiri
 #endif
 DefaultGroupName={#MenuGroup}
 DisableProgramGroupPage=yes
@@ -103,6 +111,9 @@ type
 
 var
   RecoveryDir, Receipt, PackageIni: String;
+  { A per-user installation (0.1.0 and earlier) that this setup replaces. }
+  Migrating: Boolean;
+  PerUserDir, PerUserUninstaller: String;
   PathBefore, PathAfter, RunBefore, RunAfter: TRegistration;
   FirstPathBefore, FirstPathInstalled: TRegistration;
   PathOwned, PathChanged, RunChanged, Prepared, Completed: Boolean;
@@ -130,13 +141,19 @@ begin
   SetLength(Result, Count - 1);
 end;
 
+{ The CLI directory goes on the system PATH (HKLM): Winiri is installed for every user. }
 function EnvironmentKey: String;
 begin
 #ifdef Fixture
   Result := 'Software\Winiri\InstallerFixtures\{#FixtureId}\Environment';
 #else
-  Result := 'Environment';
+  Result := 'SYSTEM\CurrentControlSet\Control\Session Manager\Environment';
 #endif
+end;
+
+function UninstallKey: String;
+begin
+  Result := 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{#ProductId}_is1';
 end;
 
 function RunKey: String;
@@ -162,7 +179,7 @@ begin
 #ifdef Fixture
   Result := '{#FixtureRoot}\recovery';
 #else
-  Result := ExpandConstant('{localappdata}\winiri\setup-recovery');
+  Result := ExpandConstant('{commonappdata}\Winiri\setup-recovery');
 #endif
 end;
 
@@ -191,14 +208,14 @@ begin
   end;
 end;
 
-procedure ReadRegistration(const KeyName, ValueName: String; var Value: TRegistration);
+procedure ReadRegistration(const Root: Integer; const KeyName, ValueName: String; var Value: TRegistration);
 var Key, Size: LongWord;
 begin
-  Value.Exists := RegValueExists(HKCU, KeyName, ValueName);
+  Value.Exists := RegValueExists(Root, KeyName, ValueName);
   Value.Kind := 1;
   Value.Value := '';
   if not Value.Exists then Exit;
-  if RegOpenKeyExW(HKCU, KeyName, 0, $101, Key) <> 0 then
+  if RegOpenKeyExW(Root, KeyName, 0, $101, Key) <> 0 then
     RaiseException('Cannot read registration: ' + KeyName);
   try
     Size := 0;
@@ -209,20 +226,20 @@ begin
   end;
   if (Value.Kind <> 1) and (Value.Kind <> 2) then
     RaiseException('Refusing to modify a non-string registration: ' + ValueName);
-  if not RegQueryStringValue(HKCU, KeyName, ValueName, Value.Value) then
+  if not RegQueryStringValue(Root, KeyName, ValueName, Value.Value) then
     RaiseException('Cannot read registration value: ' + ValueName);
 end;
 
-procedure WriteRegistration(const KeyName, ValueName: String; const Value: TRegistration);
+procedure WriteRegistration(const Root: Integer; const KeyName, ValueName: String; const Value: TRegistration);
 var OK: Boolean;
 begin
   if not Value.Exists then begin
-    if RegValueExists(HKCU, KeyName, ValueName) then
-      if not RegDeleteValue(HKCU, KeyName, ValueName) then RaiseException('Cannot remove registration: ' + ValueName);
+    if RegValueExists(Root, KeyName, ValueName) then
+      if not RegDeleteValue(Root, KeyName, ValueName) then RaiseException('Cannot remove registration: ' + ValueName);
     Exit;
   end;
-  if Value.Kind = 2 then OK := RegWriteExpandStringValue(HKCU, KeyName, ValueName, Value.Value)
-  else OK := RegWriteStringValue(HKCU, KeyName, ValueName, Value.Value);
+  if Value.Kind = 2 then OK := RegWriteExpandStringValue(Root, KeyName, ValueName, Value.Value)
+  else OK := RegWriteStringValue(Root, KeyName, ValueName, Value.Value);
   if not OK then RaiseException('Cannot write registration: ' + ValueName);
 end;
 
@@ -241,18 +258,18 @@ procedure BackupUninstallRegistration(const FileName: String);
 var Names: TArrayOfString; I, J: Integer; KeyName, Section, Bytes: String;
   Key, Kind, Size: LongWord; Data: AnsiString;
 begin
-  KeyName := 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{#ProductId}_is1';
+  KeyName := UninstallKey;
   WriteIni('key', 'name.utf16hex', HexText(KeyName), FileName);
-  WriteIni('key', 'existed', IntToStr(Ord(RegKeyExists(HKCU, KeyName))), FileName);
-  if not RegKeyExists(HKCU, KeyName) then Exit;
-  if not RegGetValueNames(HKCU, KeyName, Names) then RaiseException('Cannot inventory the existing Installed Apps registration.');
-  if RegOpenKeyExW(HKCU, KeyName, 0, $101, Key) <> 0 then RaiseException('Cannot open the existing Installed Apps registration.');
+  WriteIni('key', 'existed', IntToStr(Ord(RegKeyExists(HKLM, KeyName))), FileName);
+  if not RegKeyExists(HKLM, KeyName) then Exit;
+  if not RegGetValueNames(HKLM, KeyName, Names) then RaiseException('Cannot inventory the existing Installed Apps registration.');
+  if RegOpenKeyExW(HKLM, KeyName, 0, $101, Key) <> 0 then RaiseException('Cannot open the existing Installed Apps registration.');
   try
     WriteIni('key', 'count', IntToStr(GetArrayLength(Names)), FileName);
     for I := 0 to GetArrayLength(Names) - 1 do begin
       Size := 0;
       if RegQueryValueExW(Key, Names[I], 0, Kind, 0, Size) <> 0 then RaiseException('Cannot read the existing registration type.');
-      if not RegQueryBinaryValue(HKCU, KeyName, Names[I], Data) then RaiseException('Cannot back up the existing registration bytes.');
+      if not RegQueryBinaryValue(HKLM, KeyName, Names[I], Data) then RaiseException('Cannot back up the existing registration bytes.');
       Bytes := '';
       for J := 1 to Length(Data) do Bytes := Bytes + Lowercase(Format('%.2x', [Ord(Data[J])]));
       Section := 'value' + IntToStr(I);
@@ -386,19 +403,44 @@ end;
 procedure InitializeWizard;
 begin
   WizardForm.WelcomeLabel2.Caption :=
-    'Install or repair Winiri for this Windows account.' + #13#10#13#10 +
-    'Setup adds Winiri and Winiri Settings to Start. It preserves existing configuration and backups.' + #13#10#13#10 +
+    'Install or repair Winiri for all users of this PC.' + #13#10#13#10 +
+    'Setup adds Winiri and Winiri Settings to Start. It preserves existing configuration and backups, ' +
+    'and replaces a Winiri installed for this account only.' + #13#10#13#10 +
     'New installations start Winiri when you next sign in. Change this anytime in Winiri Settings.';
 end;
 
 function UpdateReadyMemo(Space, NewLine, MemoUserInfoInfo, MemoDirInfo, MemoTypeInfo,
   MemoComponentsInfo, MemoGroupInfo, MemoTasksInfo: String): String;
+var Existing: String;
 begin
   Result := MemoDirInfo + NewLine + MemoGroupInfo + NewLine +
-    'CLI: one canonical application directory on the current user PATH.' + NewLine +
-    'Migration: only SHA-256-verified older Winiri images are backed up and removed.' + NewLine +
+    'CLI: one canonical application directory on the system PATH.' + NewLine +
+    'Migration: only SHA-256-verified older Winiri images are backed up and removed.' + NewLine;
+  if RegQueryStringValue(HKCU, UninstallKey, 'InstallLocation', Existing) and (Existing <> '') then
+    Result := Result + 'Replaces the Winiri installed for this account only at ' + Existing +
+      ' (its configuration stays; Start with Windows keeps your choice).' + NewLine;
+  Result := Result +
     'Existing configuration, logs and user files remain in place.' + NewLine +
     'Start with Windows: enabled on new installs. Repair and upgrades keep your choice.' + NewLine + NewLine + MemoTypeInfo + NewLine + MemoComponentsInfo;
+end;
+
+{ Run the per-user installation's own uninstaller and wait until it has unregistered itself.
+  Inno's uninstaller hands off to a temporary copy, so its first process can exit before the
+  removal is done: the registration disappearing is the signal. }
+procedure RemovePerUserInstallation;
+var Code, Waited: Integer;
+begin
+  Log('Removing the per-user installation at ' + PerUserDir + ' with ' + PerUserUninstaller);
+  if not Exec(PerUserUninstaller, '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART', '', SW_HIDE, ewWaitUntilTerminated, Code) then
+    RaiseException('Cannot start the uninstaller of the Winiri installed for this account: ' + SysErrorMessage(Code));
+  Waited := 0;
+  while RegKeyExists(HKCU, UninstallKey) and (Waited < {#PerUserUninstallWaitMs}) do begin
+    Sleep(250);
+    Waited := Waited + 250;
+  end;
+  if RegKeyExists(HKCU, UninstallKey) then
+    RaiseException('The Winiri installed for this account at ' + PerUserDir + ' could not be removed (uninstaller exit code ' +
+      IntToStr(Code) + '). Stop Winiri, remove it from Installed apps, then run setup again.');
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
@@ -408,10 +450,24 @@ begin
   if Prepared then Exit;
   try
     Receipt := ExpandConstant('{app}\.setup\installed.ini');
-    if RegQueryStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{#ProductId}_is1',
-      'InstallLocation', RegisteredDir) then
+    if RegQueryStringValue(HKLM, UninstallKey, 'InstallLocation', RegisteredDir) then
       if (RegisteredDir <> '') and not SamePath(RegisteredDir, ExpandConstant('{app}')) then
         RaiseException('Winiri is already registered at ' + RegisteredDir + '. Repair that installation or uninstall it before choosing another directory.');
+    ; { A per-user installation (0.1.0 and earlier) is replaced: its own uninstaller removes it
+      at the end of this preparation, once every other check has passed, keeping its
+      configuration. Only here can a failure still stop setup before anything is installed. }
+    Migrating := False;
+    if RegQueryStringValue(HKCU, UninstallKey, 'InstallLocation', PerUserDir) and (PerUserDir <> '') then begin
+      PerUserDir := RemoveBackslashUnlessRoot(PerUserDir);
+      if SamePath(PerUserDir, ExpandConstant('{app}')) then
+        RaiseException('Choose a directory other than the per-user installation at ' + PerUserDir + '.');
+      if not RegQueryStringValue(HKCU, UninstallKey, 'UninstallString', PerUserUninstaller) then
+        RaiseException('The Winiri installed for this account at ' + PerUserDir + ' has no uninstaller. Remove it, then run setup again.');
+      PerUserUninstaller := StartupTarget(PerUserUninstaller, Args);
+      if (PerUserUninstaller = '') or not FileExists(PerUserUninstaller) then
+        RaiseException('The uninstaller of the Winiri installed for this account is missing. Remove ' + PerUserDir + ', then run setup again.');
+      Migrating := True;
+    end;
 #ifdef Fixture
     if Pos(Lowercase('{#FixtureRoot}\'), Lowercase(ExpandConstant('{app}') + '\')) <> 1 then
       RaiseException('Fixture application directory must be inside its owned root.');
@@ -468,8 +524,8 @@ begin
       RaiseException('Unknown legacy winiri.exe. Setup will not replace or remove it.');
     if FileExists(LegacyDir + '\winiri-ctl.exe') and not MatchesHash(LegacyDir + '\winiri-ctl.exe', '{#LegacyCtlHash}') then
       RaiseException('Unknown legacy winiri-ctl.exe. Setup will not replace or remove it.');
-    ReadRegistration(EnvironmentKey, 'Path', PathBefore);
-    ReadRegistration(RunKey, 'winiri', RunBefore);
+    ReadRegistration(HKLM, EnvironmentKey, 'Path', PathBefore);
+    ReadRegistration(HKCU, RunKey, 'winiri', RunBefore);
     PathAfter := PathBefore;
     PathOwned := False;
     WasPathOwned := False;
@@ -496,9 +552,12 @@ begin
       Target := StartupTarget(RunBefore.Value, Args);
       if SamePath(Target, LegacyDir + '\winiri.exe') and MatchesHash(Target, '{#LegacyDaemonHash}') then
         RunAfter.Value := '"' + ExpandConstant('{app}\winiri.exe') + '"' + Args
+      else if Migrating and SamePath(Target, PerUserDir + '\winiri.exe') then
+        RunAfter.Value := '"' + ExpandConstant('{app}\winiri.exe') + '"' + Args
       else if not (IsRepair and SamePath(Target, ExpandConstant('{app}\winiri.exe'))) then
         RaiseException('The existing Winiri startup entry is not verified as owned. Preserve or resolve it before setup.');
-    end else if not IsRepair then begin
+    end else if not IsRepair and not Migrating then begin
+      ; { A migrated per-user installation keeps its choice: no startup entry stays none. }
       RunAfter.Exists := True;
       RunAfter.Value := '"' + ExpandConstant('{app}\winiri.exe') + '"';
     end;
@@ -525,6 +584,11 @@ begin
     end;
     if FileExists(LegacyDir + '\winiri.exe') then BackupFile(LegacyDir + '\winiri.exe', RecoveryDir + '\legacy\winiri.exe');
     if FileExists(LegacyDir + '\winiri-ctl.exe') then BackupFile(LegacyDir + '\winiri-ctl.exe', RecoveryDir + '\legacy\winiri-ctl.exe');
+    if Migrating then begin
+      RemovePerUserInstallation;
+      ; { It removed its own startup entry; RunAfter, decided from that entry above, replaces it. }
+      ReadRegistration(HKCU, RunKey, 'winiri', RunBefore);
+    end;
     Prepared := True;
   except
     Result := GetExceptionMessage;
@@ -542,14 +606,14 @@ begin
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
-var Current: TRegistration; RepairCommand, UninstallKey, Name: String; I: Integer;
+var Current: TRegistration; RepairCommand, Name: String; I: Integer;
 begin
   ; { Inno explicitly protects its source executable before ssInstall. }
   if CurStep = ssInstall then BackupFile(ExpandConstant('{srcexe}'), RecoveryDir + '\WiniriSetup.exe');
   if CurStep = ssPostInstall then begin
-    ReadRegistration(EnvironmentKey, 'Path', Current);
-    if not SameRegistration(Current, PathBefore) then RaiseException('User PATH changed during setup; retry to preserve the new value.');
-    ReadRegistration(RunKey, 'winiri', Current);
+    ReadRegistration(HKLM, EnvironmentKey, 'Path', Current);
+    if not SameRegistration(Current, PathBefore) then RaiseException('System PATH changed during setup; retry to preserve the new value.');
+    ReadRegistration(HKCU, RunKey, 'winiri', Current);
     if not SameRegistration(Current, RunBefore) then RaiseException('Winiri startup changed during setup; retry to preserve the new value.');
     ; { The durable receipt must succeed before moving the old executable or registrations. }
     WriteIni('install', 'directory.utf16hex', HexText(ExpandConstant('{app}')), Receipt);
@@ -561,19 +625,18 @@ begin
       Name := ShortcutName(I);
       WriteIni('icons', Name, GetSHA256OfFile(ExpandConstant('{group}\') + Name), Receipt);
     end;
-    RepairCommand := '"' + RecoveryDir + '\WiniriSetup.exe" /CURRENTUSER /REPAIR /DIR="' + ExpandConstant('{app}') + '"';
-    UninstallKey := 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{#ProductId}_is1';
-    if not RegWriteStringValue(HKCU, UninstallKey, 'ModifyPath', RepairCommand) then RaiseException('Cannot register Repair.');
-    if not RegWriteDWordValue(HKCU, UninstallKey, 'NoModify', 0) then RaiseException('Cannot register Repair availability.');
-    if not RegWriteStringValue(HKCU, UninstallKey, 'InstallReceipt', Receipt) then RaiseException('Cannot register the installation receipt.');
-    if not RegWriteStringValue(HKCU, UninstallKey, 'RecoveryDirectory', RecoveryDir) then RaiseException('Cannot register the recovery directory.');
+    RepairCommand := '"' + RecoveryDir + '\WiniriSetup.exe" /REPAIR /DIR="' + ExpandConstant('{app}') + '"';
+    if not RegWriteStringValue(HKLM, UninstallKey, 'ModifyPath', RepairCommand) then RaiseException('Cannot register Repair.');
+    if not RegWriteDWordValue(HKLM, UninstallKey, 'NoModify', 0) then RaiseException('Cannot register Repair availability.');
+    if not RegWriteStringValue(HKLM, UninstallKey, 'InstallReceipt', Receipt) then RaiseException('Cannot register the installation receipt.');
+    if not RegWriteStringValue(HKLM, UninstallKey, 'RecoveryDirectory', RecoveryDir) then RaiseException('Cannot register the recovery directory.');
     if ShellRemoveHash <> '' then RemoveOwnedFile(ExpandConstant('{app}\winiri-shell.exe'), ShellRemoveHash);
     RemoveLegacy('winiri.exe', '{#LegacyDaemonHash}', RemovedDaemon);
     RemoveLegacy('winiri-ctl.exe', '{#LegacyCtlHash}', RemovedCtl);
     PathChanged := not SameRegistration(PathBefore, PathAfter);
-    if PathChanged then WriteRegistration(EnvironmentKey, 'Path', PathAfter);
+    if PathChanged then WriteRegistration(HKLM, EnvironmentKey, 'Path', PathAfter);
     RunChanged := not SameRegistration(RunBefore, RunAfter);
-    if RunChanged then WriteRegistration(RunKey, 'winiri', RunAfter);
+    if RunChanged then WriteRegistration(HKCU, RunKey, 'winiri', RunAfter);
     Log('Recovery inventory: ' + RecoveryDir);
   end;
   if CurStep = ssDone then Completed := True;
@@ -586,12 +649,12 @@ begin
   ; { Custom migration rollback never overwrites a concurrent registration or file edit. }
   try
     if PathChanged then begin
-      ReadRegistration(EnvironmentKey, 'Path', Current);
-      if SameRegistration(Current, PathAfter) then WriteRegistration(EnvironmentKey, 'Path', PathBefore);
+      ReadRegistration(HKLM, EnvironmentKey, 'Path', Current);
+      if SameRegistration(Current, PathAfter) then WriteRegistration(HKLM, EnvironmentKey, 'Path', PathBefore);
     end;
     if RunChanged then begin
-      ReadRegistration(RunKey, 'winiri', Current);
-      if SameRegistration(Current, RunAfter) then WriteRegistration(RunKey, 'winiri', RunBefore);
+      ReadRegistration(HKCU, RunKey, 'winiri', Current);
+      if SameRegistration(Current, RunAfter) then WriteRegistration(HKCU, RunKey, 'winiri', RunBefore);
     end;
     if RemovedDaemon and not FileExists(LegacyDir + '\winiri.exe') then
       CopyFile(RecoveryDir + '\legacy\winiri.exe', LegacyDir + '\winiri.exe', True);
@@ -629,21 +692,23 @@ begin
     if not ExistingReceipt then RaiseException('Installation receipt is missing or invalid. Use the retained setup to repair before removal.');
     if GetIniInt('install', 'path.owned', 0, 0, 1, Receipt) = 1 then begin
       Log('Removing setup-owned PATH entry.');
-      ReadRegistration(EnvironmentKey, 'Path', Current);
+      ReadRegistration(HKLM, EnvironmentKey, 'Path', Current);
       LoadRegistration('path.installed', Receipt, Installed);
       LoadRegistration('path.original', Receipt, Original);
-      if SameRegistration(Current, Installed) then WriteRegistration(EnvironmentKey, 'Path', Original)
+      if SameRegistration(Current, Installed) then WriteRegistration(HKLM, EnvironmentKey, 'Path', Original)
       else if Current.Exists then begin
         Current.Value := RemoveOwnedPathEntry(Current.Value, ExpandConstant('{app}'));
-        WriteRegistration(EnvironmentKey, 'Path', Current);
+        WriteRegistration(HKLM, EnvironmentKey, 'Path', Current);
       end;
     end;
-    ReadRegistration(RunKey, 'winiri', Current);
+    ; { The startup entry of the account that uninstalls. Other accounts' entries are left in
+      place, pointing at the removed winiri.exe. }
+    ReadRegistration(HKCU, RunKey, 'winiri', Current);
     if Current.Exists then begin
       Target := StartupTarget(Current.Value, Args);
       if SamePath(Target, ExpandConstant('{app}\winiri.exe')) then begin
         Current.Exists := False;
-        WriteRegistration(RunKey, 'winiri', Current);
+        WriteRegistration(HKCU, RunKey, 'winiri', Current);
       end;
     end;
     for I := 0 to PayloadCount - 1 do begin
