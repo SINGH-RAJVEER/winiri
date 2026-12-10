@@ -53,6 +53,7 @@ windows = { version = "0.61", features = [
     "Foundation_Collections",
     "Media_Control",
     "Networking_Connectivity",
+    "Networking_NetworkOperators",
     "Storage_Streams",
     "UI_Notifications",
     "UI_Notifications_Management",
