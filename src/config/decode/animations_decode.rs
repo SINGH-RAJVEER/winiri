@@ -7,7 +7,9 @@ use crate::layout::animation::{AnimationKind, Easing, Spring};
 impl Decoder {
     pub(super) fn decode_animation_options(&mut self, node: &Node, cfg: &mut AnimationsConfig) {
         self.section(node);
-        cfg.enabled = true;
+        if !std::mem::replace(&mut self.animations_seen, true) {
+            cfg.enabled = true;
+        }
         let mut seen = std::collections::HashSet::new();
         let mut blocks = Vec::new();
         for child in node.kids() {
@@ -359,6 +361,22 @@ mod tests {
 
     fn easing(duration_ms: u32, curve: Easing) -> AnimationKind {
         AnimationKind::Easing { duration_ms, curve }
+    }
+
+    #[test]
+    fn a_later_animations_block_does_not_undo_an_earlier_off() {
+        // Settings writes a changed value as its own part, which the root includes.
+        let dir = std::env::temp_dir().join(format!("winiri_anim_part_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("part.kdl"), "animations { slowdown 2; }").unwrap();
+        let d = decode_text("animations { off; }
+include \"part.kdl\"", "", Some(&dir));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(d.issues.is_empty(), "{:?}", d.issues);
+        assert!(!d.config.animations.enabled);
+        assert_eq!(d.config.animations.slowdown, 2.0);
+        let d = decode_text("animations { slowdown 2; }", "", None);
+        assert!(d.config.animations.enabled, "a lone block still opts in");
     }
 
     fn decode_animations(body: &str) -> AnimationsConfig {
