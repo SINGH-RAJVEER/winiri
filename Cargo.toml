@@ -57,6 +57,7 @@ windows = { version = "0.58", features = [
     "Win32_System_Environment",
     "Win32_System_Pipes",
     "Win32_System_RemoteDesktop",
+    "Win32_System_Shutdown",
     "Win32_System_WindowsProgramming",
     "Win32_Security",
     "Win32_Security_Authorization",

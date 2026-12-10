@@ -31,6 +31,7 @@ pub enum SystemAction {
         skip_confirmation: bool,
     },
     LoadConfigFile(Option<PathBuf>),
+    LockSession,
     PowerOffMonitors,
     PowerOnMonitors,
     Suspend,
@@ -96,6 +97,7 @@ pub fn parse(name: &str, args: &[String]) -> Option<Option<SystemAction>> {
             }
             _ => None,
         },
+        "lock-session" => args.is_empty().then_some(LockSession),
         "power-off-monitors" if args.is_empty() => Some(PowerOffMonitors),
         "power-on-monitors" if args.is_empty() => Some(PowerOnMonitors),
         "suspend" if args.is_empty() => Some(Suspend),
@@ -130,6 +132,7 @@ pub fn wire_args(
         "UnsetWindowUrgent" => ("unset-window-urgent", &["id"]),
         "Quit" => ("quit", &["skip_confirmation"]),
         "LoadConfigFile" => ("load-config-file", &["path"]),
+        "LockSession" => ("lock-session", &[]),
         "PowerOffMonitors" => ("power-off-monitors", &[]),
         "PowerOnMonitors" => ("power-on-monitors", &[]),
         "Suspend" => ("suspend", &[]),
@@ -385,6 +388,14 @@ pub(crate) fn execute(
             Ok(())
         }
         SystemAction::LoadConfigFile(path) => request_reload(path.clone()),
+        SystemAction::LockSession => {
+            #[cfg(not(test))]
+            unsafe {
+                windows::Win32::System::Shutdown::LockWorkStation()
+                    .map_err(|error| format!("LockWorkStation: {error}"))?;
+            }
+            Ok(())
+        }
         SystemAction::PowerOffMonitors | SystemAction::PowerOnMonitors | SystemAction::Suspend => {
             request_power(action)
         }

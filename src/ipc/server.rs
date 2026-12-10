@@ -3063,6 +3063,9 @@ pub fn format_chord(modifiers: u32, vk: u32) -> String {
     if modifiers & 0x0008 != 0 {
         parts.push("Win");
     }
+    if modifiers & crate::input::keynames::MOD_REMAPPED_WIN != 0 {
+        parts.push("RemappedWin");
+    }
     let key = match vk {
         0x08 => "Backspace".to_string(),
         0x09 => "Tab".to_string(),

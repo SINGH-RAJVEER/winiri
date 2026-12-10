@@ -330,6 +330,7 @@ const ENTRIES: &[Entry] = &[
         ),
     ),
     e(Group::Winiri, Kind::One("Open Start menu")),
+    e(Group::Winiri, Kind::One("Lock the session")),
     e(Group::Winiri, Kind::One("Volume up")),
     e(Group::Winiri, Kind::One("Volume down")),
     e(Group::Winiri, Kind::One("Mute or unmute")),
@@ -511,6 +512,9 @@ fn slot(action: &Action) -> Option<(usize, u32)> {
         A::System(crate::input::system_actions::SystemAction::ToggleStartMenu) => {
             one("Open Start menu")
         }
+        A::System(crate::input::system_actions::SystemAction::LockSession) => {
+            one("Lock the session")
+        }
         A::System(crate::input::system_actions::SystemAction::PowerOffMonitors) => {
             one("Turn off displays")
         }
@@ -609,6 +613,7 @@ fn mod_caps(mask: u32) -> Vec<&'static str> {
         (MOD_ALT, "Alt"),
         (MOD_SHIFT, "Shift"),
         (MOD_WIN, "Win"),
+        (crate::input::keynames::MOD_REMAPPED_WIN, "Remapped Win"),
     ] {
         if mask & bit != 0 {
             caps.push(name);

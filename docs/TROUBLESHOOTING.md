@@ -67,7 +67,7 @@ common offenders:
 | `Ctrl+Alt+Tab`         | Windows task switcher (accessibility); winiri's `focus-previous` is ``Ctrl+Alt+` `` instead |
 | `Ctrl+Alt+Arrows`      | Intel HD Graphics + AMD Radeon rotation hotkeys (driver-level — winiri can't take them back) |
 | `Win+anything`         | Windows shell reserves the Win modifier      |
-| `Win+L`                | Lock workstation (unconditional)             |
+| `Win+L`                | Lock the session (reserved by Windows)       |
 | `Win+Shift+S`          | Snipping tool screenshot                     |
 | `Win+D`                | Show desktop                                 |
 | `Ctrl+Esc`             | Open Start menu                              |
@@ -84,7 +84,13 @@ If a binding doesn't fire:
    and disable rotation hotkeys (or, for Radeon, use *Radeon Settings → Hotkeys*).
    winiri logs a warning at startup when it detects either GPU stack on x86_64.
 
-The default config (`resources/default_config.kdl`) uses `Win+O` to toggle overview.
+The default config (`resources/default_config.kdl`) uses `Win+Enter` to lock the session
+and `Win+O` to toggle overview. Windows reserves `Win+L` even when Winiri is running.
+
+If a Windows scan-code map already sends the physical Windows keys as F24 and F22,
+add `RemappedWin+L { focus-column-right; }` to your `binds` block. This also lets
+those keys act as Win for existing Winiri shortcuts, including `Win+Enter`.
+The scan-code map takes effect after Windows restarts.
 The keyboard hook lets `Escape` exit overview or resize mode while still delivering the key
 to the focused application.
 

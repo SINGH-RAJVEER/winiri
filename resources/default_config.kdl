@@ -40,7 +40,7 @@ binds {
 
     Mod+T hotkey-overlay-title="Open a Terminal" { spawn-sh "start wt.exe || start powershell.exe"; }
     Super+Space repeat=false hotkey-overlay-title="Start menu" { toggle-start-menu; }
-    Super+Return { spawn "rundll32.exe" "user32.dll,LockWorkStation"; }
+    Super+Return on-release=true { lock-session; }
     Mod+E { spawn "explorer.exe"; }
 
     XF86AudioRaiseVolume { volume-up; }
