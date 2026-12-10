@@ -369,8 +369,12 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("winiri_anim_part_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("part.kdl"), "animations { slowdown 2; }").unwrap();
-        let d = decode_text("animations { off; }
-include \"part.kdl\"", "", Some(&dir));
+        let d = decode_text(
+            "animations { off; }
+include \"part.kdl\"",
+            "",
+            Some(&dir),
+        );
         let _ = std::fs::remove_dir_all(&dir);
         assert!(d.issues.is_empty(), "{:?}", d.issues);
         assert!(!d.config.animations.enabled);

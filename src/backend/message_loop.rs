@@ -2043,10 +2043,12 @@ fn take_window_screenshot() {
         warn!("WindowScreenshot: no foreground window to capture");
         return;
     }
-    off_input_thread(move || match crate::hooks::capture_focused_window_to_pictures(hwnd) {
-        Ok(path) => info!("Window screenshot saved to {}", path),
-        Err(e) => warn!("Window screenshot failed: {}", e),
-    });
+    off_input_thread(
+        move || match crate::hooks::capture_focused_window_to_pictures(hwnd) {
+            Ok(path) => info!("Window screenshot saved to {}", path),
+            Err(e) => warn!("Window screenshot failed: {}", e),
+        },
+    );
 }
 
 /// Run a window capture on its own thread. Capturing a window can fall back to
