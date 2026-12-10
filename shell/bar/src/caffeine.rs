@@ -50,9 +50,9 @@ impl Drop for SleepRequest {
 #[derive(Clone, Copy)]
 pub enum Action {
     Off,
-    Indefinite,
-    StartTimer,
-    AdjustMinutes(i16),
+    /// Keep awake until turned off (`None`) or for this many minutes. While
+    /// on, this changes the duration and restarts the countdown.
+    On(Option<u16>),
 }
 
 #[derive(Clone, Copy)]
@@ -66,35 +66,33 @@ pub enum Status {
 struct Session {
     _request: SleepRequest,
     started: Instant,
+    minutes: Option<u16>,
     deadline: Option<Instant>,
 }
 
+#[derive(Default)]
 pub struct Caffeine {
     session: Option<Session>,
-    minutes: u16,
+    /// The duration the switch turns on with: the last one picked.
+    last: Option<u16>,
     failed: bool,
     panel_visible: bool,
     timer: Option<Task<()>>,
 }
 
-impl Default for Caffeine {
-    fn default() -> Self {
-        Self {
-            session: None,
-            minutes: 30,
-            failed: false,
-            panel_visible: false,
-            timer: None,
-        }
-    }
-}
-
 impl Caffeine {
-    pub const MIN_MINUTES: u16 = 5;
-    pub const MAX_MINUTES: u16 = 240;
+    /// The durations the panel offers, in minutes; `None` is until turned off.
+    pub const DURATIONS: [Option<u16>; 4] = [None, Some(30), Some(60), Some(120)];
 
-    pub fn minutes(&self) -> u16 {
-        self.minutes
+    /// The duration the switch turns on with.
+    pub fn last(&self) -> Option<u16> {
+        self.last
+    }
+
+    /// The running session's duration (`Some(None)`: until turned off);
+    /// `None` when off.
+    pub fn running(&self) -> Option<Option<u16>> {
+        self.session.as_ref().map(|session| session.minutes)
     }
 
     pub fn status(&self) -> Status {
@@ -115,30 +113,23 @@ impl Caffeine {
 
     pub fn apply(&mut self, action: Action, cx: &mut Context<Self>) {
         match action {
-            Action::AdjustMinutes(delta) => {
-                self.minutes = self
-                    .minutes
-                    .saturating_add_signed(delta)
-                    .clamp(Self::MIN_MINUTES, Self::MAX_MINUTES);
-                cx.notify();
-                return;
-            }
             Action::Off => {
                 self.session = None;
                 self.failed = false;
             }
-            Action::Indefinite => self.start(None),
-            Action::StartTimer => {
-                let duration = Duration::from_secs(u64::from(self.minutes) * 60);
-                self.start(Some(Instant::now() + duration));
+            Action::On(minutes) => {
+                self.last = minutes;
+                self.start(minutes);
             }
         }
         self.schedule(cx);
         cx.notify();
     }
 
-    fn start(&mut self, deadline: Option<Instant>) {
+    fn start(&mut self, minutes: Option<u16>) {
+        let deadline = minutes.map(|m| Instant::now() + Duration::from_secs(u64::from(m) * 60));
         if let Some(session) = &mut self.session {
+            session.minutes = minutes;
             session.deadline = deadline;
             return;
         }
@@ -147,6 +138,7 @@ impl Caffeine {
                 self.session = Some(Session {
                     _request: request,
                     started: Instant::now(),
+                    minutes,
                     deadline,
                 });
                 self.failed = false;
