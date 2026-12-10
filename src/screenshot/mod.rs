@@ -238,7 +238,10 @@ fn save_image_inner(
 /// otherwise silently replace each other.
 fn write_new(path: &Path, png: &[u8]) -> Result<PathBuf> {
     use std::io::Write;
-    let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let stem = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
     let ext = path.extension().map(|e| e.to_string_lossy().into_owned());
     for n in 1u32..=1000 {
         let candidate = if n == 1 {
@@ -250,16 +253,18 @@ fn write_new(path: &Path, png: &[u8]) -> Result<PathBuf> {
             };
             path.with_file_name(name)
         };
-        match std::fs::OpenOptions::new().write(true).create_new(true).open(&candidate) {
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&candidate)
+        {
             Ok(mut file) => {
                 file.write_all(png)
                     .with_context(|| format!("saving {}", candidate.display()))?;
                 return Ok(candidate);
             }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => {
-                return Err(e).with_context(|| format!("saving {}", candidate.display()))
-            }
+            Err(e) => return Err(e).with_context(|| format!("saving {}", candidate.display())),
         }
     }
     anyhow::bail!("no free file name next to {}", path.display())
