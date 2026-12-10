@@ -6,7 +6,8 @@
 //!
 //! - Native Wifi (`wlanapi`): `WlanEnumInterfaces`, `WlanQueryInterface` (the
 //!   current connection), `WlanGetAvailableNetworkList` (the last scan),
-//!   `WlanScan`, `WlanConnect` (profile mode), `WlanDisconnect`.
+//!   `WlanGetProfileList` and `WlanGetProfile` (saved networks), `WlanScan`,
+//!   `WlanConnect` (profile mode), `WlanDisconnect`.
 //! - `Windows.Networking.Connectivity.NetworkInformation`: the internet
 //!   profile's connectivity level, and the connected profiles' adapter types
 //!   (IANA 6 is Ethernet).
@@ -40,10 +41,12 @@
 //! Location consent: since Windows 11 24H2, Native Wifi denies anything that
 //! reveals SSIDs (the network list, the connection's attributes, `WlanScan`,
 //! MSM notifications) to desktop apps unless "Let desktop apps access your
-//! location" is on. Without it this provider still reports the radio, the
-//! connected network (SSID from its WinRT connection profile, signal from the
-//! RSSI, which are not gated) and connectivity, but `networks` stays empty,
-//! scans fail, and signal changes are only picked up on other events.
+//! location" is on, and no API lists nearby networks without it. Without it
+//! this provider still reports the radio, the connected network (SSID from its
+//! WinRT connection profile, signal from the RSSI, which are not gated) and
+//! connectivity, and `networks` lists the saved networks instead (profiles are
+//! not gated either), so they can still be joined. Scans fail, and signal
+//! changes are only picked up on other events.
 
 use std::ffi::c_void;
 use std::time::Duration;
@@ -73,13 +76,13 @@ use windows::Win32::NetworkManagement::WiFi::{
     wlan_notification_msm_connected, wlan_notification_msm_disconnected,
     wlan_notification_msm_radio_state_change, wlan_notification_msm_signal_quality_change,
     WlanCloseHandle, WlanConnect, WlanDisconnect, WlanEnumInterfaces, WlanFreeMemory,
-    WlanGetAvailableNetworkList, WlanOpenHandle, WlanQueryInterface, WlanRegisterNotification,
-    WlanScan, DOT11_SSID, L2_NOTIFICATION_DATA, WLAN_API_VERSION_2_0, WLAN_AVAILABLE_NETWORK,
-    WLAN_AVAILABLE_NETWORK_CONNECTED, WLAN_AVAILABLE_NETWORK_HAS_PROFILE,
-    WLAN_AVAILABLE_NETWORK_LIST, WLAN_CONNECTION_ATTRIBUTES, WLAN_CONNECTION_PARAMETERS,
-    WLAN_INTERFACE_INFO, WLAN_INTERFACE_INFO_LIST, WLAN_NOTIFICATION_SOURCES,
-    WLAN_NOTIFICATION_SOURCE_ACM, WLAN_NOTIFICATION_SOURCE_MSM, WLAN_NOTIFICATION_SOURCE_NONE,
-    WLAN_RADIO_STATE,
+    WlanGetAvailableNetworkList, WlanGetProfile, WlanGetProfileList, WlanOpenHandle,
+    WlanQueryInterface, WlanRegisterNotification, WlanScan, DOT11_SSID, L2_NOTIFICATION_DATA,
+    WLAN_API_VERSION_2_0, WLAN_AVAILABLE_NETWORK, WLAN_AVAILABLE_NETWORK_CONNECTED,
+    WLAN_AVAILABLE_NETWORK_HAS_PROFILE, WLAN_AVAILABLE_NETWORK_LIST, WLAN_CONNECTION_ATTRIBUTES,
+    WLAN_CONNECTION_PARAMETERS, WLAN_INTERFACE_INFO, WLAN_INTERFACE_INFO_LIST,
+    WLAN_NOTIFICATION_SOURCES, WLAN_NOTIFICATION_SOURCE_ACM, WLAN_NOTIFICATION_SOURCE_MSM,
+    WLAN_NOTIFICATION_SOURCE_NONE, WLAN_PROFILE_INFO, WLAN_PROFILE_INFO_LIST, WLAN_RADIO_STATE,
 };
 
 use super::{Context, Service, Waker};
@@ -128,7 +131,9 @@ pub struct WifiState {
     pub scanning: bool,
     /// Windows denied the network names (the list or a scan): since 24H2 it
     /// does unless "Let desktop apps access your location" is on. `networks`
-    /// is then empty; the panel says why and links to the location settings.
+    /// then lists the saved networks rather than the scan: in range or not,
+    /// with no signal (0). The panel says so and links to the location
+    /// settings.
     pub names_hidden: bool,
 }
 
@@ -352,11 +357,18 @@ impl Network {
         // Since Windows 11 24H2, SSIDs (the network list, the connection's
         // attributes) need the user's location consent for desktop apps.
         let mut denied = false;
-        let networks = wlan.networks(&iface).unwrap_or_else(|e| {
+        let mut networks = wlan.networks(&iface).unwrap_or_else(|e| {
             denied |= is_access_denied(&e);
             tracing::debug!("{e:#}");
             Vec::new()
         });
+        if denied {
+            // Saved networks are not gated: list them so they can be joined.
+            networks = wlan.saved_networks(&iface).unwrap_or_else(|e| {
+                tracing::debug!("{e:#}");
+                Vec::new()
+            });
+        }
         let connection = match wlan.connection(&iface) {
             Ok(connection) => connection,
             Err(error) => {
@@ -491,6 +503,62 @@ struct WifiRead {
     radio_on: Option<bool>,
     connection: Option<RawConnection>,
     networks: Vec<RawNetwork>,
+}
+
+/// What the panel needs from a saved profile's XML.
+#[derive(Debug, Clone, PartialEq)]
+struct SavedProfile {
+    ssid: Vec<u8>,
+    secured: bool,
+}
+
+/// The trimmed text of the first `<tag>…</tag>` in `xml`.
+fn xml_text<'a>(xml: &'a str, tag: &str) -> Option<&'a str> {
+    let open = format!("<{tag}>");
+    let start = xml.find(&open)? + open.len();
+    let end = xml[start..].find(&format!("</{tag}>"))? + start;
+    Some(xml[start..end].trim())
+}
+
+fn decode_hex(hex: &str) -> Option<Vec<u8>> {
+    if !hex.len().is_multiple_of(2) || hex.len() > 64 {
+        return None;
+    }
+    (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(hex.get(i..i + 2)?, 16).ok())
+        .collect()
+}
+
+/// The SSID (from `SSIDConfig/SSID`: `hex`, else `name`) and whether it is
+/// secured (anything but open authentication without encryption). `None` for
+/// a profile that is not for an infrastructure (ESS) network, or has no SSID.
+fn parse_profile(xml: &str) -> Option<SavedProfile> {
+    if xml_text(xml, "connectionType").is_some_and(|t| t != "ESS") {
+        return None;
+    }
+    let ssid_xml = xml_text(xml, "SSID")?;
+    let ssid = xml_text(ssid_xml, "hex")
+        .and_then(decode_hex)
+        .or_else(|| xml_text(ssid_xml, "name").map(|n| unescape_xml(n).into_bytes()))?;
+    if ssid.is_empty() {
+        return None;
+    }
+    let open = xml_text(xml, "authentication") == Some("open")
+        && xml_text(xml, "encryption") == Some("none");
+    Some(SavedProfile {
+        ssid,
+        secured: !open,
+    })
+}
+
+/// The five predefined XML entities (a `name` with `&` is stored escaped).
+fn unescape_xml(s: &str) -> String {
+    s.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&amp;", "&")
 }
 
 /// The SSID bytes of a `DOT11_SSID` (the length clamped to the buffer).
@@ -1087,6 +1155,70 @@ impl Wlan {
         })
     }
 
+    /// The saved networks (profiles) on `iface`, as networks with no signal.
+    /// Not gated by location access. Profiles that are not for an
+    /// infrastructure network are left out.
+    fn saved_networks(&self, iface: &GUID) -> anyhow::Result<Vec<RawNetwork>> {
+        let mut list: *mut WLAN_PROFILE_INFO_LIST = std::ptr::null_mut();
+        let code = unsafe { WlanGetProfileList(self.handle, iface, None, &mut list) };
+        let _memory = WlanMemory(list.cast());
+        win32(code, "WlanGetProfileList")?;
+        let profiles = unsafe {
+            std::slice::from_raw_parts(
+                std::ptr::addr_of!((*list).ProfileInfo).cast::<WLAN_PROFILE_INFO>(),
+                (*list).dwNumberOfItems as usize,
+            )
+        };
+        Ok(profiles
+            .iter()
+            .filter_map(|p| {
+                let len = p.strProfileName.iter().position(|&c| c == 0).unwrap_or(0);
+                let name = &p.strProfileName[..len];
+                if name.is_empty() {
+                    return None;
+                }
+                let saved = match self.profile_xml(iface, name) {
+                    Ok(xml) => parse_profile(&xml)?,
+                    Err(e) => {
+                        // The name is usually the SSID; assume it is secured.
+                        tracing::debug!("{e:#}");
+                        SavedProfile {
+                            ssid: String::from_utf16_lossy(name).into_bytes(),
+                            secured: true,
+                        }
+                    }
+                };
+                Some(RawNetwork {
+                    ssid: saved.ssid,
+                    profile: name.to_vec(),
+                    signal: 0,
+                    secured: saved.secured,
+                    connected: false,
+                })
+            })
+            .collect())
+    }
+
+    /// A profile's XML (without its key: no `WLAN_PROFILE_GET_PLAINTEXT_KEY`).
+    fn profile_xml(&self, iface: &GUID, name: &[u16]) -> anyhow::Result<String> {
+        let name: Vec<u16> = name.iter().copied().chain([0]).collect();
+        let mut xml = windows::core::PWSTR::null();
+        let code = unsafe {
+            WlanGetProfile(
+                self.handle,
+                iface,
+                windows::core::PCWSTR(name.as_ptr()),
+                None,
+                &mut xml,
+                None,
+                None,
+            )
+        };
+        let _memory = WlanMemory(xml.0.cast());
+        win32(code, "WlanGetProfile")?;
+        Ok(unsafe { xml.to_string() }.unwrap_or_default())
+    }
+
     fn scan(&self, iface: &GUID) -> anyhow::Result<()> {
         win32(
             unsafe { WlanScan(self.handle, iface, None, None, None) },
@@ -1268,6 +1400,51 @@ mod tests {
         let wifi = build_wifi(true, Some(&conn), &[], false, true);
         assert!(wifi.names_hidden);
         assert_eq!(ssids(&wifi.networks), ["new"]);
+    }
+
+    #[test]
+    fn saved_profiles() {
+        let home = r#"<?xml version="1.0"?>
+<WLANProfile xmlns="http://www.microsoft.com/networking/WLAN/profile/v1">
+    <name>Home 2</name>
+    <SSIDConfig>
+        <SSID>
+            <hex>486F6D65</hex>
+            <name>Home</name>
+        </SSID>
+    </SSIDConfig>
+    <connectionType>ESS</connectionType>
+    <MSM><security><authEncryption>
+        <authentication>WPA2PSK</authentication>
+        <encryption>AES</encryption>
+    </authEncryption></security></MSM>
+</WLANProfile>"#;
+        assert_eq!(
+            parse_profile(home),
+            Some(SavedProfile {
+                ssid: b"Home".to_vec(),
+                secured: true
+            })
+        );
+
+        let open = r#"<WLANProfile><name>cafe</name><SSIDConfig><SSID>
+            <name>Tom &amp; Jerry's</name></SSID></SSIDConfig>
+            <connectionType>ESS</connectionType>
+            <authentication>open</authentication><encryption>none</encryption>
+            </WLANProfile>"#;
+        assert_eq!(
+            parse_profile(open),
+            Some(SavedProfile {
+                ssid: b"Tom & Jerry's".to_vec(),
+                secured: false
+            })
+        );
+
+        let adhoc = "<SSID><name>x</name></SSID><connectionType>IBSS</connectionType>";
+        assert_eq!(parse_profile(adhoc), None);
+        assert_eq!(parse_profile("<WLANProfile></WLANProfile>"), None);
+        assert_eq!(decode_hex("4"), None);
+        assert_eq!(decode_hex("zz"), None);
     }
 
     #[test]
