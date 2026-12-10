@@ -10,7 +10,7 @@ use winiri_shell_core::providers::power::{Battery, PowerState};
 
 use super::{brightness::brightness_rows, level_bar, row};
 use crate::caffeine::{Action, Caffeine, Status};
-use crate::components::{control, ControlCounter, Controls};
+use crate::components::{control, switch, ControlCounter, Controls};
 use crate::icons;
 use crate::services::Services;
 use crate::theme::Theme;
@@ -100,6 +100,8 @@ pub fn panel_body(
         .into_any_element()
 }
 
+/// Caffeine: a switch (on keeps the PC and display awake for the last picked
+/// duration), one status line, and while on, the durations to pick from.
 fn caffeine_controls(
     theme: &Theme,
     controls: &mut ControlCounter<'_>,
@@ -107,92 +109,96 @@ fn caffeine_controls(
 ) -> impl IntoElement {
     let caffeine = cx.global::<Services>().caffeine.read(cx);
     let status = caffeine.status();
-    let minutes = caffeine.minutes();
-    let label: SharedString = match status {
-        Status::Off => "Off".into(),
-        Status::Indefinite => "Until turned off".into(),
-        Status::Countdown(seconds) => {
-            format!("{:02}:{:02} left", seconds / 60, seconds % 60).into()
-        }
-        Status::Unavailable => "Could not prevent sleep".into(),
-    };
-    let timer_label = if matches!(status, Status::Countdown(_)) {
-        "Restart timer"
-    } else {
-        "Start timer"
-    };
-    let mut button = |id, label, action, enabled| {
-        control(theme, id, &controls.next(cx))
-            .bg(theme.level_track)
-            .text_size(theme.text_size_small)
-            .child(label)
-            .when_else(
-                enabled,
-                |button| {
-                    button.on_click(move |_, _, cx| {
-                        let caffeine = cx.global::<Services>().caffeine.clone();
-                        caffeine.update(cx, |caffeine, cx| caffeine.apply(action, cx));
-                    })
-                },
-                |button| button.text_color(theme.fg_dim).cursor_default(),
-            )
+    let running = caffeine.running();
+    let last = caffeine.last();
+    let apply = |action: Action, cx: &mut App| {
+        let caffeine = cx.global::<Services>().caffeine.clone();
+        caffeine.update(cx, |caffeine, cx| caffeine.apply(action, cx));
     };
 
-    div()
+    let toggle = switch(
+        theme,
+        "caffeine",
+        &controls.next(cx),
+        "Caffeine",
+        running.is_some(),
+        move |on, cx| apply(if on { Action::On(last) } else { Action::Off }, cx),
+    )
+    // Flush with the panel's other rows.
+    .mx(-theme.space_md);
+    let line = div()
+        .text_size(theme.text_size_small)
+        .text_color(if matches!(status, Status::Unavailable) {
+            theme.warning
+        } else {
+            theme.fg_muted
+        })
+        .child(caffeine_status(status));
+
+    let mut section = div()
         .flex()
         .flex_col()
-        .gap(theme.space_md)
-        .child(row(theme, "Caffeine", label))
-        .child(
-            div()
+        .gap(theme.space_sm)
+        .child(toggle)
+        .child(line);
+    if let Some(running) = running {
+        let mut chips = div().flex().flex_row().gap(theme.space_sm);
+        for minutes in Caffeine::DURATIONS {
+            let id = ("caffeine-for", usize::from(minutes.unwrap_or(0)));
+            let label = duration_label(minutes);
+            let chip = control(theme, id, &controls.next(cx))
+                .flex_1()
+                .justify_center()
                 .text_size(theme.text_size_small)
-                .text_color(theme.fg_muted)
-                .child("Keeps the PC and display awake."),
-        )
-        .child(row(
-            theme,
-            "Timer duration",
-            div()
-                .flex()
-                .items_center()
-                .gap(theme.space_sm)
-                .child(button(
-                    "caffeine-shorter",
-                    "−5",
-                    Action::AdjustMinutes(-5),
-                    minutes > Caffeine::MIN_MINUTES,
-                ))
-                .child(SharedString::from(format!("{minutes} min")))
-                .child(button(
-                    "caffeine-longer",
-                    "+5",
-                    Action::AdjustMinutes(5),
-                    minutes < Caffeine::MAX_MINUTES,
-                )),
-        ))
-        .child(
-            div()
-                .flex()
-                .gap(theme.space_sm)
-                .child(button(
-                    "caffeine-off",
-                    "Turn off",
-                    Action::Off,
-                    !matches!(status, Status::Off),
-                ))
-                .child(button(
-                    "caffeine-timer",
-                    timer_label,
-                    Action::StartTimer,
-                    true,
-                ))
-                .child(button(
-                    "caffeine-on",
-                    "Keep awake",
-                    Action::Indefinite,
-                    true,
-                )),
-        )
+                .on_click(move |_, _, cx| apply(Action::On(minutes), cx));
+            chips = chips.child(if minutes == running {
+                // The accent fills an inner box: the control's hover
+                // background would replace it and leave the accent text
+                // unreadable under the pointer.
+                chip.p_0().child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .justify_center()
+                        .py(theme.space_sm)
+                        .rounded(theme.radius_md)
+                        .bg(theme.accent)
+                        .text_color(theme.accent_fg)
+                        .child(label),
+                )
+            } else {
+                chip.px(theme.space_sm).bg(theme.level_track).child(label)
+            });
+        }
+        section = section.child(chips);
+    }
+    section
+}
+
+/// The line under the Caffeine switch.
+pub fn caffeine_status(status: Status) -> SharedString {
+    match status {
+        Status::Off => "Keeps the PC and display awake".into(),
+        Status::Indefinite => "On until turned off".into(),
+        Status::Countdown(seconds) => {
+            let (h, m, s) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+            if h > 0 {
+                format!("Turns off in {h}:{m:02}:{s:02}").into()
+            } else {
+                format!("Turns off in {m}:{s:02}").into()
+            }
+        }
+        Status::Unavailable => "Could not prevent sleep".into(),
+    }
+}
+
+/// A duration chip's label: `None` → "Always", `30` → "30 min", `120` → "2 h".
+pub fn duration_label(minutes: Option<u16>) -> SharedString {
+    match minutes {
+        None => "Always".into(),
+        Some(m) if m >= 60 && m % 60 == 0 => format!("{} h", m / 60).into(),
+        Some(m) => format!("{m} min").into(),
+    }
 }
 
 /// Charging, plugged in (on AC, not charging: full or held at a limit), or
@@ -243,6 +249,20 @@ mod tests {
         assert_eq!(time_left(60), "1 h");
         assert_eq!(time_left(95), "1 h 35 min");
         assert_eq!(time_left(600), "10 h");
+    }
+
+    #[test]
+    fn caffeine_text() {
+        assert_eq!(caffeine_status(Status::Countdown(65)), "Turns off in 1:05");
+        assert_eq!(
+            caffeine_status(Status::Countdown(3600)),
+            "Turns off in 1:00:00"
+        );
+        assert_eq!(caffeine_status(Status::Indefinite), "On until turned off");
+        assert_eq!(duration_label(None), "Always");
+        assert_eq!(duration_label(Some(30)), "30 min");
+        assert_eq!(duration_label(Some(120)), "2 h");
+        assert_eq!(duration_label(Some(90)), "90 min");
     }
 
     #[test]
