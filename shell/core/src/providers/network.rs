@@ -12,6 +12,9 @@
 //!   (IANA 6 is Ethernet).
 //! - `Windows.Devices.Radios`: the Wi-Fi radio's on/off state, and turning it
 //!   on or off.
+//! - `Windows.Networking.NetworkOperators.NetworkOperatorTetheringManager`:
+//!   the Mobile hotspot (sharing the internet connection over Wi-Fi), its
+//!   state and network name, and turning it on or off.
 //!
 //! Wake sources: WLAN notifications (ACM and MSM: connection, disconnection,
 //! scan complete/fail, signal quality, radio state, interface arrival and
@@ -20,7 +23,10 @@
 //! sends several), so they are debounced by a short one-shot timer. A scan is
 //! started only by [`NetworkCommand::Scan`] (the panel opening), never on a
 //! timer; `scanning` is cleared by the scan's completion or failure, or by a
-//! 10 s one-shot timer in case neither arrives.
+//! 10 s one-shot timer in case neither arrives. The hotspot has no change
+//! event: it is re-read on network status changes (turning it on or off adds
+//! or removes a connection), on [`NetworkCommand::Scan`] (the panel opening)
+//! and after each command.
 //!
 //! Idle cost: nothing runs between events. While connected, Windows reports
 //! signal quality changes every few seconds at most, and each costs a few
@@ -49,6 +55,10 @@ use windows::Foundation::TypedEventHandler;
 use windows::Networking::Connectivity::{
     NetworkAuthenticationType, NetworkConnectivityLevel, NetworkInformation,
     NetworkStatusChangedEventHandler,
+};
+use windows::Networking::NetworkOperators::{
+    NetworkOperatorTetheringManager, TetheringCapability, TetheringOperationStatus,
+    TetheringOperationalState,
 };
 use windows::Win32::Foundation::{
     ERROR_ACCESS_DENIED, ERROR_INVALID_STATE, ERROR_SUCCESS, HANDLE, WIN32_ERROR,
@@ -122,6 +132,19 @@ pub struct WifiState {
     pub names_hidden: bool,
 }
 
+/// The Mobile hotspot: this PC sharing its internet connection over Wi-Fi.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct HotspotState {
+    /// The hotspot is on.
+    pub enabled: bool,
+    /// Turning it on or off is in progress (it takes a few seconds).
+    pub busy: bool,
+    /// The hotspot's network name, when known.
+    pub ssid: Option<String>,
+    /// Devices connected to it.
+    pub clients: u32,
+}
+
 /// The network provider's snapshot.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct NetworkState {
@@ -131,6 +154,9 @@ pub struct NetworkState {
     pub ethernet: bool,
     /// The Wi-Fi adapter; `None` when there is none.
     pub wifi: Option<WifiState>,
+    /// The Mobile hotspot; `None` when it cannot be used (no internet
+    /// connection to share, no capable adapter, or turned off by policy).
+    pub hotspot: Option<HotspotState>,
 }
 
 /// What the UI can ask of the network provider.
@@ -149,6 +175,8 @@ pub enum NetworkCommand {
     Disconnect,
     /// Turn the Wi-Fi radio on or off.
     SetWifiEnabled(bool),
+    /// Turn the Mobile hotspot on or off.
+    SetHotspotEnabled(bool),
 }
 
 /// Wake tags.
@@ -186,6 +214,7 @@ pub struct Network {
     /// The last Wi-Fi read; `None` without an adapter.
     wifi: Option<WifiRead>,
     scanning: bool,
+    hotspot: Option<HotspotState>,
     /// SSIDs were denied on the last read (warned once).
     location_denied: bool,
 }
@@ -214,10 +243,12 @@ impl Service for Network {
             ethernet: false,
             wifi: None,
             scanning: false,
+            hotspot: None,
             location_denied: false,
         };
         this.read_status();
         this.read_wifi();
+        this.hotspot = read_hotspot();
         cx.publish(this.snapshot());
         Ok(this)
     }
@@ -242,6 +273,7 @@ impl Service for Network {
             }
             tag::STATUS => {
                 self.read_status();
+                self.hotspot = read_hotspot();
                 if self.wlan.is_none() {
                     // An adapter may have arrived (the WLAN service starts
                     // with the first one).
@@ -261,10 +293,14 @@ impl Service for Network {
             NetworkCommand::Connect { ssid } => self.connect(&ssid),
             NetworkCommand::Disconnect => self.disconnect(),
             NetworkCommand::SetWifiEnabled(on) => self.set_enabled(on),
+            NetworkCommand::SetHotspotEnabled(on) => self.set_hotspot(on, cx),
         };
         if let Err(e) = result {
             tracing::warn!("network command failed: {e:#}");
         }
+        // The panel opening (Scan) also refreshes the hotspot, which has no
+        // change event of its own.
+        self.hotspot = read_hotspot();
         cx.publish(self.snapshot());
     }
 }
@@ -292,6 +328,7 @@ impl Network {
             connectivity: self.connectivity,
             ethernet: self.ethernet,
             wifi,
+            hotspot: self.hotspot.clone(),
         }
     }
 
@@ -379,6 +416,33 @@ impl Network {
             .as_ref()
             .context("no Wi-Fi radio (or radio access denied)")?
             .set(on)
+    }
+
+    /// Turns the hotspot on or off. Blocks for the few seconds Windows takes;
+    /// the panel shows it as busy meanwhile.
+    fn set_hotspot(&mut self, on: bool, cx: &Context<NetworkState>) -> anyhow::Result<()> {
+        let manager = tethering_manager()?.context("no internet connection to share")?;
+        if let Some(hotspot) = &mut self.hotspot {
+            hotspot.busy = true;
+            cx.publish(self.snapshot());
+        }
+        let op = if on {
+            manager.StartTetheringAsync()
+        } else {
+            manager.StopTetheringAsync()
+        };
+        let result = op
+            .and_then(|op| op.get())
+            .context("NetworkOperatorTetheringManager start/stop")?;
+        let status = result.Status().context("tethering result")?;
+        if status != TetheringOperationStatus::Success {
+            let message = result.AdditionalErrorMessage().unwrap_or_default();
+            anyhow::bail!(
+                "turning the hotspot {}: {status:?} {message}",
+                if on { "on" } else { "off" }
+            );
+        }
+        Ok(())
     }
 
     fn interface(&self) -> anyhow::Result<(&Wlan, GUID)> {
@@ -683,6 +747,45 @@ fn connection_from_profile(iface: &GUID, rssi: Option<i32>) -> Option<RawConnect
         other.get_or_insert(connection);
     }
     other
+}
+
+/// The tethering manager for the internet connection; `None` when there is no
+/// internet connection, or Windows cannot share it (no capable adapter,
+/// policy, SKU).
+fn tethering_manager() -> anyhow::Result<Option<NetworkOperatorTetheringManager>> {
+    let Ok(profile) = NetworkInformation::GetInternetConnectionProfile() else {
+        return Ok(None);
+    };
+    let capability =
+        NetworkOperatorTetheringManager::GetTetheringCapabilityFromConnectionProfile(&profile)
+            .context("GetTetheringCapabilityFromConnectionProfile")?;
+    if capability != TetheringCapability::Enabled {
+        tracing::debug!("Mobile hotspot unavailable: {capability:?}");
+        return Ok(None);
+    }
+    NetworkOperatorTetheringManager::CreateFromConnectionProfile(&profile)
+        .map(Some)
+        .context("NetworkOperatorTetheringManager::CreateFromConnectionProfile")
+}
+
+/// The hotspot's state; `None` when it cannot be used.
+fn read_hotspot() -> Option<HotspotState> {
+    let manager = tethering_manager()
+        .inspect_err(|e| tracing::debug!("{e:#}"))
+        .ok()??;
+    let state = manager.TetheringOperationalState().ok()?;
+    let ssid = manager
+        .GetCurrentAccessPointConfiguration()
+        .and_then(|c| c.Ssid())
+        .ok()
+        .map(|s| s.to_string())
+        .filter(|s| !s.is_empty());
+    Some(HotspotState {
+        enabled: state == TetheringOperationalState::On,
+        busy: state == TetheringOperationalState::InTransition,
+        ssid,
+        clients: manager.ClientCount().unwrap_or(0),
+    })
 }
 
 /// The Wi-Fi radio, subscribed to its state changes.
