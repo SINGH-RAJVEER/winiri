@@ -523,28 +523,46 @@ pub fn restore_from_file(path: &Path) -> usize {
     // shell is asked to; give the owning threads and DWM a moment to act so that the desktop
     // enumeration that follows sees the windows as visible and not cloaked (a cloaked window
     // is left alone by the enumeration).
+    let shown = |hwnd: isize| {
+        // A released cloak leaves the window as its application left it, which may
+        // be hidden: only the cloak is waited for.
+        let was_cloaked = entries.iter().any(|e| e.hwnd == hwnd && e.cloaked);
+        if was_cloaked {
+            !super::cloak::is_cloaked(hwnd)
+        } else {
+            probe_window(hwnd).is_none_or(|p| p.visible)
+        }
+    };
     let deadline = std::time::Instant::now() + std::time::Duration::from_millis(600);
     while std::time::Instant::now() < deadline {
-        let all_shown = restorable.iter().all(|hwnd| {
-            // A released cloak leaves the window as its application left it, which may
-            // be hidden: only the cloak is waited for.
-            let was_cloaked = entries.iter().any(|e| e.hwnd == *hwnd && e.cloaked);
-            if was_cloaked {
-                !super::cloak::is_cloaked(*hwnd)
-            } else {
-                probe_window(*hwnd).is_none_or(|p| p.visible)
-            }
-        });
-        if all_shown {
+        if restorable.iter().all(|hwnd| shown(*hwnd)) {
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    // A window that is still hidden (Explorer restarting, a hung owner thread) keeps its
+    // entry, so that quitting or the next start shows it again rather than losing it.
+    let still_hidden: Vec<HiddenWindow> = entries
+        .iter()
+        .filter(|e| restorable.contains(&e.hwnd) && !shown(e.hwnd))
+        .cloned()
+        .collect();
+    if !still_hidden.is_empty() {
+        warn!(
+            "{} window(s) did not come back in time; keeping them in the record",
+            still_hidden.len()
+        );
     }
     let seeds = select_originals(&file.originals, probe_window);
     {
         let mut registry = REGISTRY.lock();
         registry.originals = seeds.clone();
         registry.seeds = seeds;
+        for window in still_hidden {
+            if !registry.windows.iter().any(|w| w.hwnd == window.hwnd) {
+                registry.windows.push(window);
+            }
+        }
         if registry.path.as_deref() == Some(path) {
             registry.persist();
         } else {
@@ -571,13 +589,38 @@ pub fn restore_all_hidden() -> usize {
     let windows = {
         let mut registry = REGISTRY.lock();
         registry.showing.clear();
-        let windows = std::mem::take(&mut registry.windows);
-        registry.persist();
-        windows
+        registry.windows.clone()
     };
     for window in &windows {
         show_again(window.hwnd, window.cloaked);
     }
+    // Both ways of showing only post a request. Drop an entry once its window is back,
+    // not before: a window that stays hidden (Explorer restarting, a hung owner) keeps
+    // its entry for the next start, which checks it is still the same window.
+    let back = |window: &HiddenWindow| match probe_window(window.hwnd) {
+        None => true,
+        Some(_) if window.cloaked => !super::cloak::is_cloaked(window.hwnd),
+        Some(p) => p.visible,
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(300);
+    let mut pending: Vec<&HiddenWindow> = windows.iter().collect();
+    loop {
+        pending.retain(|w| !back(w));
+        if pending.is_empty() || std::time::Instant::now() >= deadline {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let still_hidden: Vec<isize> = pending.iter().map(|w| w.hwnd).collect();
+    if !still_hidden.is_empty() {
+        warn!(
+            "{} window(s) were not shown again in time; keeping them in the record",
+            still_hidden.len()
+        );
+    }
+    let mut registry = REGISTRY.lock();
+    registry.windows.retain(|w| still_hidden.contains(&w.hwnd));
+    registry.persist();
     windows.len()
 }
 

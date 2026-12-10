@@ -312,6 +312,10 @@ fn end(
                     velocity,
                     backend,
                 );
+            } else {
+                // An empty workspace has no snap points; without this the layout would
+                // stay in gesture mode and stop revealing newly focused columns.
+                e.gesture_end_idle();
             }
         }
         Some(Axis::Vertical) => {

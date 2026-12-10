@@ -1460,8 +1460,16 @@ fn process_grab(
             } else if msg == WM_LBUTTONUP {
                 let mut eng = engine.write();
                 eng.update_insert_hint(None);
-                if let Some(dst) = eng.column_at_x(cursor.x) {
-                    eng.swap_columns(g.source_col, dst, backend);
+                // The workspace may have changed during the drag: find the dragged
+                // window's column again in the workspace the drop lands in, and drop
+                // nothing when it is not there, rather than swapping by a stale index.
+                let source = eng
+                    .monitors()
+                    .focused()
+                    .and_then(|m| m.workspace())
+                    .and_then(|w| w.find_window_column(g.window_id));
+                if let (Some(src), Some(dst)) = (source, eng.column_at_x(cursor.x)) {
+                    eng.swap_columns(src, dst, backend);
                 }
                 crate::ipc::notify_state_changed();
             }

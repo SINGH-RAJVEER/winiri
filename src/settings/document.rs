@@ -367,13 +367,26 @@ impl SettingsDocument {
         for include in &includes {
             include.require_unchanged()?;
         }
-        atomic_replace(target, &stage.path).with_context(|| {
-            format!(
-                "Could not atomically save {}. Original backup: {}",
-                self.path.display(),
-                backup.path.display()
-            )
-        })?;
+        if let Err(error) = atomic_replace(target, &stage.path) {
+            // ReplaceFileW can fail after it has already moved the original out of
+            // the way (ERROR_UNABLE_TO_MOVE_REPLACEMENT), leaving no config at the
+            // active path. Never leave it missing: put the original back.
+            if !target.exists() {
+                if let Err(restore) = fs::copy(&backup.path, target) {
+                    tracing::error!(
+                        "Settings save failed and the config could not be restored from {}: {restore}",
+                        backup.path.display()
+                    );
+                }
+            }
+            return Err(error).with_context(|| {
+                format!(
+                    "Could not atomically save {}. Original backup: {}",
+                    self.path.display(),
+                    backup.path.display()
+                )
+            });
+        }
         self.warnings = located_warnings(&self.path, &decoded);
         self.config = decoded.config;
         self.text = candidate;
