@@ -64,6 +64,7 @@ fn main() {
                 }
             }
         }
+        println!("  hotspot: {:?}", state.hotspot);
         if n == 1 && scan {
             println!("  -> Scan");
             provider.send(NetworkCommand::Scan);

@@ -1,12 +1,13 @@
 //! The network module (one glyph: Ethernet, the Wi-Fi signal, off or
 //! disconnected; the warning colour without internet) and its panel (the
-//! Wi-Fi switch, the connected network with Disconnect, the scanned networks).
+//! Wi-Fi and Mobile hotspot switches, the connected network with Disconnect,
+//! the scanned networks).
 //! Data: the network provider's [`NetworkState`]. The panel asks for a scan
 //! when it opens (`panel::PanelKind::opening`).
 
 use gpui::{div, prelude::*, px, AnyElement, App, SharedString};
 use winiri_shell_core::providers::network::{
-    Connectivity, NetworkCommand, NetworkState, WifiNetwork, WifiState,
+    Connectivity, HotspotState, NetworkCommand, NetworkState, WifiNetwork, WifiState,
 };
 
 use super::{caption, empty_glyph};
@@ -70,6 +71,33 @@ pub fn row_action(network: &WifiNetwork) -> RowAction {
     }
 }
 
+/// The line under the hotspot switch: the network name and connected
+/// devices while on, the transition while busy.
+pub fn hotspot_text(hotspot: &HotspotState) -> Option<String> {
+    if hotspot.busy {
+        return Some(
+            if hotspot.enabled {
+                "Turning off…"
+            } else {
+                "Turning on…"
+            }
+            .into(),
+        );
+    }
+    if !hotspot.enabled {
+        return None;
+    }
+    let devices = match hotspot.clients {
+        0 => "no devices".to_string(),
+        1 => "1 device".to_string(),
+        n => format!("{n} devices"),
+    };
+    Some(match &hotspot.ssid {
+        Some(ssid) => format!("{ssid} · {devices}"),
+        None => format!("On · {devices}"),
+    })
+}
+
 /// "Connected", "No internet", ...: the connectivity in words.
 pub fn connectivity_text(connectivity: Connectivity) -> &'static str {
     match connectivity {
@@ -127,6 +155,35 @@ pub fn panel_body(
         enabled,
         |on, cx| send(cx, NetworkCommand::SetWifiEnabled(on)),
     ));
+    if let Some(hotspot) = &state.hotspot {
+        let busy = hotspot.busy;
+        let mut toggle = switch(
+            theme,
+            "hotspot",
+            &ids.next(cx),
+            "Mobile hotspot",
+            hotspot.enabled,
+            move |on, cx| {
+                if !busy {
+                    send(cx, NetworkCommand::SetHotspotEnabled(on));
+                }
+            },
+        );
+        if busy {
+            toggle = toggle.cursor_default().text_color(theme.fg_muted);
+        }
+        body = body.child(toggle);
+        if let Some(text) = hotspot_text(hotspot) {
+            body = body.child(
+                div()
+                    .px(theme.space_md)
+                    .text_size(theme.text_size_small)
+                    .text_color(theme.fg_muted)
+                    .truncate()
+                    .child(SharedString::from(text)),
+            );
+        }
+    }
     if !enabled {
         return body.into_any_element();
     }
@@ -301,6 +358,7 @@ mod tests {
                 connected,
                 ..WifiState::default()
             }),
+            hotspot: None,
         }
     }
 
@@ -353,6 +411,21 @@ mod tests {
             row_action(&net("c", 50, false, false)),
             RowAction::OpenSettings
         );
+    }
+
+    #[test]
+    fn hotspot_words() {
+        let mut h = HotspotState::default();
+        assert_eq!(hotspot_text(&h), None);
+        h.busy = true;
+        assert_eq!(hotspot_text(&h).as_deref(), Some("Turning on…"));
+        h.enabled = true;
+        assert_eq!(hotspot_text(&h).as_deref(), Some("Turning off…"));
+        h.busy = false;
+        assert_eq!(hotspot_text(&h).as_deref(), Some("On · no devices"));
+        h.ssid = Some("PC-1234".into());
+        h.clients = 2;
+        assert_eq!(hotspot_text(&h).as_deref(), Some("PC-1234 · 2 devices"));
     }
 
     #[test]
