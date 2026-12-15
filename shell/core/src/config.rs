@@ -13,7 +13,7 @@
 //!   "replace_taskbar": true,
 //!   "bar": {"position": "top", "height": 32, "autohide": true,
 //!           "left": ["workspaces"], "center": ["clock"],
-//!           "right": ["media", "network", "bluetooth", "volume", "brightness", "battery", "power"]},
+//!           "right": ["media", "tray", "network", "bluetooth", "volume", "brightness", "battery", "power"]},
 //!   "clock": {"format": "%a %d %b %H:%M"},
 //!   "osd": {"volume": false, "brightness": false},
 //!   "notifications": {"on": true, "replace_windows": true}
@@ -92,6 +92,7 @@ impl Default for BarConfig {
             center: vec![Module::Clock],
             right: vec![
                 Module::Media,
+                Module::Tray,
                 Module::Network,
                 Module::Bluetooth,
                 Module::Volume,
@@ -120,7 +121,7 @@ pub enum Module {
     Bluetooth,
     Battery,
     Media,
-    // M3; accepted now so configs written today keep working.
+    /// The system tray dropdown.
     Tray,
     /// A button whose menu locks, sleeps, signs out, restarts or shuts down.
     Power,
@@ -132,7 +133,7 @@ impl Module {
     /// Whether the bar draws this module yet.  The others (later milestones,
     /// and `Unknown`) are accepted in the config but draw nothing.
     pub fn is_implemented(self) -> bool {
-        !matches!(self, Module::Tray | Module::Unknown)
+        !matches!(self, Module::Unknown)
     }
 
     /// Every name winiri accepts in `left`/`center`/`right`.

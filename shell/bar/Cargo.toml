@@ -24,6 +24,7 @@ winiri-shell-core = { workspace = true, features = [
     "provider-network",
     "provider-notifications",
     "provider-power",
+    "provider-tray",
 ] }
 # Zed's UI framework.  Pinned exactly: gpui's API moves between releases.
 # Default features minus Wayland/X11 (irrelevant here); `windows-manifest`

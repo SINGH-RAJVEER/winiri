@@ -12,16 +12,16 @@ use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, Context as _};
 use windows::core::{w, HSTRING, PCWSTR};
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::Shell::{SHAppBarMessage, ABM_GETSTATE, ABM_SETSTATE, APPBARDATA};
 use windows::Win32::UI::WindowsAndMessaging::{
     ChangeWindowMessageFilterEx, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
-    FindWindowExW, GetClassNameW, GetMessageW, GetWindowThreadProcessId, IsWindowVisible,
-    KillTimer, PostMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SetTimer,
-    ShowWindowAsync, CHILDID_SELF, EVENT_OBJECT_SHOW, MSG, MSGFLT_ALLOW, OBJID_WINDOW, SW_HIDE,
-    SW_SHOWNA, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP, WM_DESTROY,
+    FindWindowExW, GetClassNameW, GetMessageW, GetPropW, GetWindowThreadProcessId, IsWindowVisible,
+    KillTimer, PostMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SetPropW,
+    SetTimer, ShowWindowAsync, CHILDID_SELF, EVENT_OBJECT_SHOW, MSG, MSGFLT_ALLOW, OBJID_WINDOW,
+    SW_HIDE, SW_SHOWNA, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP, WM_DESTROY,
     WM_DISPLAYCHANGE, WM_ENDSESSION, WM_QUERYENDSESSION, WM_TIMER, WNDCLASSEXW, WS_EX_NOACTIVATE,
     WS_EX_TOOLWINDOW, WS_POPUP,
 };
@@ -78,12 +78,14 @@ pub fn find_taskbars() -> Vec<TaskbarWindow> {
             let found = unsafe { FindWindowExW(None, after, &wide, PCWSTR::null()) };
             match found {
                 Ok(h) if !h.is_invalid() => {
-                    out.push(TaskbarWindow {
-                        hwnd: raw_from(h),
-                        class: class.to_owned(),
-                        // SAFETY: read-only query on a window handle.
-                        visible: unsafe { IsWindowVisible(h) }.as_bool(),
-                    });
+                    if !is_own(h) {
+                        out.push(TaskbarWindow {
+                            hwnd: raw_from(h),
+                            class: class.to_owned(),
+                            // SAFETY: read-only query on a window handle.
+                            visible: unsafe { IsWindowVisible(h) }.as_bool(),
+                        });
+                    }
                     after = Some(h);
                 }
                 _ => break,
@@ -94,13 +96,42 @@ pub fn find_taskbars() -> Vec<TaskbarWindow> {
 }
 
 fn primary_taskbar() -> Option<HWND> {
-    // SAFETY: plain window lookup.
-    unsafe { FindWindowExW(None, None, w!("Shell_TrayWnd"), PCWSTR::null()) }
-        .ok()
-        .filter(|h| !h.is_invalid())
+    let mut after: Option<HWND> = None;
+    for _ in 0..MAX_PER_CLASS {
+        // SAFETY: plain window lookup.
+        let found = unsafe { FindWindowExW(None, after, w!("Shell_TrayWnd"), PCWSTR::null()) }
+            .ok()
+            .filter(|h| !h.is_invalid())?;
+        if !is_own(found) {
+            return Some(found);
+        }
+        after = Some(found);
+    }
+    None
+}
+
+/// The window property that marks the tray provider's stand-in
+/// `Shell_TrayWnd` (`providers::tray`).
+const STAND_IN_PROP: PCWSTR = w!("Winiri.TrayStandIn");
+
+/// Mark `hwnd` as a tray stand-in, which is never Explorer's taskbar.
+pub fn mark_stand_in(hwnd: HWND) {
+    // SAFETY: sets a property on a window this process owns.
+    unsafe {
+        let _ = SetPropW(hwnd, STAND_IN_PROP, Some(HANDLE(1 as *mut c_void)));
+    }
+}
+
+/// A tray stand-in, of this shell or another one (a restart overlaps).
+fn is_own(hwnd: HWND) -> bool {
+    // SAFETY: read-only query on a window handle.
+    !unsafe { GetPropW(hwnd, STAND_IN_PROP) }.is_invalid()
 }
 
 fn is_taskbar_window(hwnd: HWND) -> bool {
+    if is_own(hwnd) {
+        return false;
+    }
     let mut buf = [0u16; 64];
     // SAFETY: `buf` is a valid output buffer.
     let n = unsafe { GetClassNameW(hwnd, &mut buf) };

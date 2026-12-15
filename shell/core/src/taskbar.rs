@@ -33,6 +33,8 @@
 mod state;
 mod win32;
 
+pub use win32::mark_stand_in;
+
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 

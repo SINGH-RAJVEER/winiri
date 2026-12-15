@@ -84,6 +84,7 @@ impl Default for ShellBarConfig {
             center: vec![ShellModule::Clock],
             right: vec![
                 ShellModule::Media,
+                ShellModule::Tray,
                 ShellModule::Network,
                 ShellModule::Bluetooth,
                 ShellModule::Volume,

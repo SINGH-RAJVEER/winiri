@@ -59,6 +59,8 @@ pub mod network;
 pub mod notifications;
 #[cfg(feature = "provider-power")]
 pub mod power;
+#[cfg(feature = "provider-tray")]
+pub mod tray;
 
 /// Posted to the worker thread by [`Waker::wake`]; `lparam` is the tag.
 const WM_PROVIDER_WAKE: u32 = WM_APP + 0x201;

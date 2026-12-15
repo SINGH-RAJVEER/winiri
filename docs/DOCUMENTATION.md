@@ -491,7 +491,7 @@ shell {
         autohide                // reserve no space; show at the edge (default; `autohide false`)
         left "workspaces"
         center "clock"
-        right "media" "network" "bluetooth" "volume" "brightness" "battery" "power"
+        right "media" "tray" "network" "bluetooth" "volume" "brightness" "battery" "power"
     }
     clock { format "%a %d %b %H:%M"; }   // %H %M %S %I %p %a %A %d %b %B %m %Y %y %e %%
     osd { volume; brightness; } // replace the Windows volume / brightness display
@@ -517,9 +517,10 @@ By default Winiri hides the Windows taskbar on every monitor while the bar runs 
 the previous taskbar settings when it stops. Set `replace-taskbar false` to keep the Windows
 taskbar visible. The `osd` options default to off.
 A bar zone lists its modules in order, and a zone with none is empty.
-The modules are `workspaces`, `title`, `media`, `network`, `bluetooth`, `volume`, `brightness`, `battery`,
-`keyboard-layout`, `clock` and `power`; `tray` is also accepted and will be shown in a later
-release. Workspace pills show each workspace's number, the active one highlighted. Click
+The modules are `workspaces`, `title`, `media`, `tray`, `network`, `bluetooth`, `volume`, `brightness`,
+`battery`, `keyboard-layout`, `clock` and `power`. `tray` is a chevron that opens the notification area
+icons (the bar hides the taskbar, and its "show hidden icons" with it): click an icon as you would on
+the taskbar, or right-click it for its menu. Workspace pills show each workspace's number, the active one highlighted. Click
 `network`, `bluetooth`, `volume`, `brightness`, `battery` or `media` for its panel, with a link to the
 matching Windows Settings page; `power` opens a menu to lock, sleep, sign out, restart or shut
 down. Media, Bluetooth and battery hide themselves when there is
