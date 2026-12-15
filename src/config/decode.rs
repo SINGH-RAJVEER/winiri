@@ -2476,6 +2476,7 @@ impl Decoder {
                 "unified-grid" | "unified-xy-grid" => self.set_flag(child, &mut p.unified_grid),
                 "unified-grid-chord-ms" => self.set_u32(child, 1000, &mut p.unified_grid_chord_ms),
                 "status-bar" => self.set_flag(child, &mut p.status_bar),
+                "workspace-indicator" => self.set_flag(child, &mut p.workspace_indicator),
                 "hide-method" => self.set_text(child, &mut p.hide_method),
                 "reserve-top" => {
                     let value = self.arg_i32(child).map(InsetValue::Physical);
@@ -2569,6 +2570,7 @@ impl Decoder {
                         "snap-on-drag",
                         "strip-frame",
                         "status-bar",
+                        "workspace-indicator",
                         "center-focused-column",
                         "preset-column-widths",
                         "default-column-width",
@@ -4394,6 +4396,21 @@ mod tests {
                 .skip_at_startup
         );
         assert!(load("hotkey-overlay { skip-at-start }").has_errors());
+    }
+
+    #[test]
+    fn the_workspace_indicator_is_off_unless_asked_for() {
+        assert!(!clean("").layout.workspace_indicator);
+        assert!(
+            clean("layout { workspace-indicator }")
+                .layout
+                .workspace_indicator
+        );
+        assert!(
+            !clean("layout { workspace-indicator false }")
+                .layout
+                .workspace_indicator
+        );
     }
 
     #[test]

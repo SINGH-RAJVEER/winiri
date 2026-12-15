@@ -635,6 +635,7 @@ pub struct LayoutConfigPartial {
     pub snap_on_drag: Option<bool>,
     pub snap_threshold_px: Option<u32>,
     pub status_bar: Option<bool>,
+    pub workspace_indicator: Option<bool>,
     pub hide_method: Option<String>,
     /// winiri extension `unified-grid`: one shared horizontal camera per monitor
     /// instead of niri's one camera per workspace row.
@@ -791,6 +792,9 @@ impl LayoutConfigPartial {
         if let Some(v) = self.status_bar {
             out.status_bar = v;
         }
+        if let Some(v) = self.workspace_indicator {
+            out.workspace_indicator = v;
+        }
         if let Some(ref v) = self.hide_method {
             out.hide_method = v.clone();
         }
@@ -931,6 +935,11 @@ pub struct LayoutConfig {
     /// local time (right).  Opt-in via `status-bar true` inside `layout { }`.
     /// Default `false`.
     pub status_bar: bool,
+    /// Show the workspace's name or number in a box at the top centre of the
+    /// monitor for a moment after switching workspaces.  Opt-in via
+    /// `workspace-indicator` inside `layout { }`.  Default `false` (the
+    /// shell's bar already appears briefly on a switch).
+    pub workspace_indicator: bool,
     /// How the windows of inactive workspaces are hidden: `"hide"` (`SW_HIDE`, the
     /// default: they leave the taskbar and Alt+Tab) or `"cloak"` (shell cloaking: they stay
     /// in the taskbar and Alt+Tab but are not drawn; off by default because it relies on
@@ -999,6 +1008,7 @@ impl LayoutConfig {
             snap_threshold_px: 20,
             smart_borders: false,
             status_bar: false,
+            workspace_indicator: false,
             hide_method: "hide".to_string(),
             struts: Edges::default(),
             effects: crate::config::effects::Effects::default(),

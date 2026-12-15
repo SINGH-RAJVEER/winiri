@@ -994,20 +994,27 @@ async fn run(args: Args) -> Result<()> {
                             None => winiri::a11y::announce_workspace(None, ws_id + 1),
                         }
                     }
-                    // Show the overlay centred over the focused monitor so it
-                    // lands on the screen the user is looking at — falls back
-                    // to the primary monitor if no focused monitor is set.
-                    let focused_bounds = engine.read().monitors().focused().map(|m| {
-                        winiri::overlay::MonitorBounds {
-                            x: m.bounds.loc.x,
-                            y: m.bounds.loc.y,
-                            w: m.bounds.size.w as i32,
-                            h: m.bounds.size.h as i32,
+                    // The indicator is opt-in: `layout { workspace-indicator }`.
+                    let show_indicator = engine
+                        .read()
+                        .full_config()
+                        .is_some_and(|c| c.layout.workspace_indicator);
+                    if show_indicator {
+                        // Show the overlay centred over the focused monitor so it
+                        // lands on the screen the user is looking at — falls back
+                        // to the primary monitor if no focused monitor is set.
+                        let focused_bounds = engine.read().monitors().focused().map(|m| {
+                            winiri::overlay::MonitorBounds {
+                                x: m.bounds.loc.x,
+                                y: m.bounds.loc.y,
+                                w: m.bounds.size.w as i32,
+                                h: m.bounds.size.h as i32,
+                            }
+                        });
+                        match focused_bounds {
+                            Some(b) => overlay.show_at(&label, b),
+                            None => overlay.show(&label),
                         }
-                    });
-                    match focused_bounds {
-                        Some(b) => overlay.show_at(&label, b),
-                        None => overlay.show(&label),
                     }
                     // Broadcast workspace switch to IPC subscribers.
                     // OutputId wraps a u64 name-hash; expose it via .as_u64().

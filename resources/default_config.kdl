@@ -162,6 +162,8 @@ layout {
     border {
         off
     }
+
+    // workspace-indicator   // show the workspace's name in a box at the top centre when switching
 }
 
 hotkey-overlay {
