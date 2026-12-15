@@ -66,6 +66,14 @@ impl Render for Bar {
         let store = self.store.read(cx);
         let config = store.shell.config();
         let bar = &config.bar;
+
+        // An autohidden bar is a one-pixel sliver along the edge
+        // (`appbar::Geometry::autohide_rect`). Draw nothing there: gpui clears
+        // to transparent, so the sliver is invisible but, being an ordinary
+        // (non-layered) window, still takes the pointer that reveals the bar.
+        if is_sliver(window.viewport_size().height, store.geometry().height_dip) {
+            return div().size_full().into_any_element();
+        }
         let theme =
             Theme::for_appearance(window.appearance()).fit_to_bar(store.geometry().height_dip);
         let modules = Modules {
@@ -123,7 +131,15 @@ impl Render for Bar {
                     .gap(theme.space_md)
                     .children(modules.render(&bar.right)),
             )
+            .into_any_element()
     }
+}
+
+/// Whether the bar window is its autohide sliver rather than the bar: far
+/// shorter than the bar's height (16 logical pixels at least, the sliver one
+/// physical pixel).
+fn is_sliver(viewport_height: Pixels, bar_height_dip: u32) -> bool {
+    viewport_height < px(bar_height_dip as f32 / 2.0)
 }
 
 /// What a module draws from.
@@ -460,5 +476,15 @@ mod tests {
         assert_eq!(PillKind::of(&ws(1, true), false), PillKind::Active);
         assert_eq!(PillKind::of(&ws(2, false), true), PillKind::Occupied);
         assert_eq!(PillKind::of(&ws(3, false), false), PillKind::Empty);
+    }
+
+    #[test]
+    fn only_the_autohide_sliver_draws_nothing() {
+        // The sliver is one physical pixel: one logical pixel at 100 %, less
+        // above it. The shown bar is its full height, whatever the DPI.
+        assert!(is_sliver(px(1.0), 32));
+        assert!(is_sliver(px(0.5), 16));
+        assert!(!is_sliver(px(32.0), 32));
+        assert!(!is_sliver(px(16.0), 16));
     }
 }

@@ -33,7 +33,8 @@
 //! also registered with `ABM_SETAUTOHIDEBAREX` when the edge has no autohide
 //! bar yet (a hint some apps honour by leaving the edge pixel free); one edge
 //! of a monitor takes only one, so a refusal is fine.  Hidden, the window is
-//! a one-pixel topmost sliver along the edge.  The pointer entering the
+//! a one-pixel topmost sliver along the edge, which the bar's view leaves
+//! transparent (`ui::is_sliver`), so nothing shows.  The pointer entering the
 //! sliver (`WM_MOUSEMOVE`) shows the whole bar; leaving it (`TrackMouseEvent`
 //! → `WM_MOUSELEAVE`) starts a 400 ms one-shot timer, after which the bar
 //! hides unless the pointer is back over it, a mouse button is held, or one
