@@ -5736,6 +5736,36 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d6bbff5f0aada427a1e5a6da5f1f98158182f26556f345ac9e04d36d0ebed650"
 
 [[package]]
+name = "winiri-shell"
+version = "0.3.4"
+dependencies = [
+ "anyhow",
+ "async-channel 2.5.0",
+ "gpui",
+ "image",
+ "raw-window-handle",
+ "tracing",
+ "tracing-subscriber",
+ "windows",
+ "winiri-shell-core",
+]
+
+[[package]]
+name = "winiri-shell-core"
+version = "0.3.4"
+dependencies = [
+ "anyhow",
+ "async-channel 2.5.0",
+ "serde",
+ "serde_json",
+ "tracing",
+ "tracing-subscriber",
+ "windows",
+ "windows-collections",
+ "windows-core",
+]
+
+[[package]]
 name = "winnow"
 version = "0.7.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5776,36 +5806,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d129932f4644ac2396cb456385cbf9e63b5b30c6e8dc4820bdca4eb082037a5"
 dependencies = [
  "winapi",
-]
-
-[[package]]
-name = "winiri-shell"
-version = "0.3.4"
-dependencies = [
- "anyhow",
- "async-channel 2.5.0",
- "gpui",
- "image",
- "raw-window-handle",
- "tracing",
- "tracing-subscriber",
- "windows",
- "winiri-shell-core",
-]
-
-[[package]]
-name = "winiri-shell-core"
-version = "0.3.4"
-dependencies = [
- "anyhow",
- "async-channel 2.5.0",
- "serde",
- "serde_json",
- "tracing",
- "tracing-subscriber",
- "windows",
- "windows-collections",
- "windows-core",
 ]
 
 [[package]]

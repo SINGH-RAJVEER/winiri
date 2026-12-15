@@ -8,6 +8,7 @@ mod caffeine;
 mod charge_limit;
 mod clock;
 mod components;
+mod edge_hook;
 mod icons;
 mod keys;
 mod launcher;

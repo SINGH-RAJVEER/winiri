@@ -35,13 +35,16 @@
 //! of a monitor takes only one, so a refusal is fine.  Hidden, the window is
 //! a one-pixel topmost sliver along the edge, which the bar's view leaves
 //! transparent (`ui::is_sliver`), so nothing shows.  The pointer entering the
-//! sliver (`WM_MOUSEMOVE`) shows the whole bar; leaving it (`TrackMouseEvent`
+//! sliver (`WM_MOUSEMOVE`), or reaching that edge row while another topmost
+//! window covers the sliver (a low-level mouse hook, `edge_hook`), shows the
+//! whole bar; leaving it (`TrackMouseEvent`
 //! → `WM_MOUSELEAVE`) starts a 400 ms one-shot timer, after which the bar
 //! hides unless the pointer is back over it, a mouse button is held, or one
 //! of its panels is open (`set_panel_open`; closing the panel re-checks).
 //! [`flash`] shows it for 1.2 s when its monitor's workspace changes.  A
-//! full-screen app hides the window entirely, sliver included.  All of it is
-//! window messages and one-shot timers: nothing runs while idle.
+//! full-screen app hides the window entirely, sliver included.  Apart from
+//! the hook's point check on each pointer move, all of it is window messages
+//! and one-shot timers: nothing runs while idle.
 //!
 //! ## Lifecycle
 //!
@@ -75,12 +78,13 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_SHOWNOACTIVATE, WINDOW_EX_STYLE, WINDOW_STYLE,
     WM_ACTIVATE, WM_APP, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_MOUSEACTIVATE,
     WM_MOUSEMOVE, WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST, WM_POWERBROADCAST, WM_TIMER,
-    WM_WINDOWPOSCHANGED, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_APPWINDOW, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    WM_WINDOWPOSCHANGED, WS_CAPTION, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_APPWINDOW,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 use winiri_shell_core::config::{BarConfig, BarPosition};
 
+use crate::edge_hook;
 use crate::monitors::{self, Rect};
 
 /// The shell's app bar notifications arrive as this message (`uCallbackMessage`).
@@ -93,8 +97,9 @@ const MSG_FULLSCREEN: u32 = WM_APP + 0x59;
 const MSG_PANEL: u32 = WM_APP + 0x5A;
 /// Autohide: show the bar for [`FLASH_FOR`] (the workspace changed).
 const MSG_FLASH: u32 = WM_APP + 0x5B;
-/// Autohide: the pointer reached the sliver; show the bar.
-const MSG_REVEAL: u32 = WM_APP + 0x5C;
+/// Autohide: the pointer reached the sliver or its edge row (`edge_hook`);
+/// show the bar.
+pub(crate) const MSG_REVEAL: u32 = WM_APP + 0x5C;
 /// Explorer restarted: register the bar with the new one.
 const MSG_REREGISTER: u32 = WM_APP + 0x5D;
 
@@ -536,10 +541,14 @@ fn reposition(hwnd: HWND, state: &BarNative) {
     let height = geometry.height_px(state.dpi.get());
     if geometry.autohide {
         // No ABM_QUERYPOS/ABM_SETPOS: the bar reserves nothing.
-        let rect = geometry.autohide_rect(state.monitor.get(), height, state.revealed.get());
+        let revealed = state.revealed.get();
+        let rect = geometry.autohide_rect(state.monitor.get(), height, revealed);
         move_bar(hwnd, rect);
+        // Hidden: reveal on the edge even where another window covers the sliver.
+        edge_hook::watch(hwnd, (!revealed).then_some(rect));
         return;
     }
+    edge_hook::watch(hwnd, None);
     let wanted = geometry.requested_rect(state.monitor.get(), height);
     let mut granted = wanted;
     if is_registered(hwnd) {
@@ -675,9 +684,18 @@ fn fullscreen_app_on(state: &BarNative) -> bool {
         if GetWindowRect(fg, &mut rc).is_err() {
             return false;
         }
+        let style = GetWindowLongPtrW(fg, GWL_STYLE) as u32;
         monitors::device_of_window(fg).as_deref() == Some(state.device.as_str())
-            && Rect::from(rc).contains(&state.monitor.get())
+            && covers_as_full_screen(style, rc.into(), state.monitor.get())
     }
+}
+
+/// Whether a window with this style and rect is full screen on `monitor`.
+/// A window with a title bar is not, even maximized: with autohide the work
+/// area is the whole monitor, so a maximized window's frame reaches past
+/// every edge. Full-screen apps (and winiri's own full screen) drop it.
+fn covers_as_full_screen(style: u32, window: Rect, monitor: Rect) -> bool {
+    style & WS_CAPTION.0 != WS_CAPTION.0 && window.contains(&monitor)
 }
 
 fn on_fullscreen(hwnd: HWND, state: &BarNative, opening: bool) {
@@ -686,6 +704,7 @@ fn on_fullscreen(hwnd: HWND, state: &BarNative, opening: bool) {
         state.hidden_for_fullscreen.set(true);
         state.revealed.set(false);
         state.flashing.set(false);
+        edge_hook::watch(hwnd, None);
         unsafe {
             let _ = ShowWindow(hwnd, SW_HIDE);
         }
@@ -839,6 +858,7 @@ unsafe extern "system" fn subclass_proc(
             }
         }
         WM_DESTROY => {
+            edge_hook::watch(hwnd, None);
             remove_registration(hwnd.0 as isize);
         }
         WM_NCDESTROY => {
@@ -1034,6 +1054,32 @@ mod tests {
             bottom: 1600,
         };
         assert_eq!(bottom.granted_rect(queried, 48), queried);
+    }
+
+    #[test]
+    fn maximized_windows_are_not_full_screen() {
+        let monitor = Rect {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1080,
+        };
+        // Maximized over a whole-monitor work area: the frame overhangs every edge.
+        let maximized = Rect {
+            left: -8,
+            top: -8,
+            right: 1928,
+            bottom: 1088,
+        };
+        let titled = WS_CAPTION.0 | 0x0004_0000;
+        assert!(!covers_as_full_screen(titled, maximized, monitor));
+        assert!(covers_as_full_screen(WS_POPUP.0, monitor, monitor));
+        assert!(covers_as_full_screen(WS_POPUP.0, maximized, monitor));
+        let smaller = Rect {
+            bottom: 1040,
+            ..monitor
+        };
+        assert!(!covers_as_full_screen(WS_POPUP.0, smaller, monitor));
     }
 
     #[test]
