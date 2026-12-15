@@ -5,6 +5,11 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.3.3] — 2026-12-16
+
+- `close-window` (Win+Q by default) closes Winiri Settings. While Settings had the focus, Winiri
+  left every key to it, so Settings could not be closed from the keyboard; `close-window` binds
+  now still work there, and every other bind stays with Settings.
 - The battery panel has a **Charge limit** switch on ASUS laptops. While it is on, the battery
   stops charging at 80%, and a slider sets the limit from 60% to 95%. The shell remembers the
   switch and the last limit, and sets the limit again at startup and after sleep, because the
@@ -1569,7 +1574,8 @@ Initial public release. See `docs/PROGRESS.md` for the full feature matrix.
 - A handful of anti-cheat shims dislike `WH_MOUSE_LL` — disable the mouse
   hook in those games
 
-[Unreleased]: https://github.com/SINGH-RAJVEER/winiri/compare/v0.3.2...HEAD
+[Unreleased]: https://github.com/SINGH-RAJVEER/winiri/compare/v0.3.3...HEAD
+[0.3.3]: https://github.com/SINGH-RAJVEER/winiri/compare/v0.3.2...v0.3.3
 [0.3.2]: https://github.com/SINGH-RAJVEER/winiri/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/SINGH-RAJVEER/winiri/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/SINGH-RAJVEER/winiri/compare/v0.1.0...v0.3.0
