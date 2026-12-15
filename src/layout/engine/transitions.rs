@@ -359,7 +359,7 @@ impl TilingEngine {
         if let Some(wid) = self.monitors.get(&output).and_then(|m| m.focus_window) {
             self.activate_now(wid, backend);
         }
-        self.raise_floats(output);
+        self.reconcile_float_z_order();
         if !self.start_transition(Effect::Workspace, output, tiles, kind) {
             self.transitions.retained.clear();
             self.apply_layout_for_monitor(output, backend);

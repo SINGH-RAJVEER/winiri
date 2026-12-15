@@ -2638,7 +2638,7 @@ impl TilingEngine {
                     self.touch_float(window_id);
                     self.apply_layout_for_monitor(float_output, backend);
                 }
-                self.raise_floats(float_output);
+                self.reconcile_float_z_order();
             }
             if was_fullscreen {
                 self.set_fullscreen(window_id, true, false, backend);
@@ -4167,7 +4167,7 @@ impl TilingEngine {
         if unchanged {
             // The tile (already the engine focus) just came to the top, perhaps over a
             // floating window: floats stay above the tiles.
-            self.raise_floats(output_id);
+            self.reconcile_float_z_order();
             return Some((column_idx, workspace_id));
         }
 
@@ -4184,7 +4184,7 @@ impl TilingEngine {
         self.reveal_focused_column(output_id);
         self.apply_layout_for_monitor(output_id, backend);
         // The tile that just got the focus is on top now; floating windows stay above tiles.
-        self.raise_floats(output_id);
+        self.reconcile_float_z_order();
         Some((column_idx, workspace_id))
     }
 
@@ -5046,7 +5046,7 @@ impl TilingEngine {
             self.activate_now(wid, backend);
         }
         // Activating a tile brings it above the floating windows of the workspace.
-        self.raise_floats(focused_output);
+        self.reconcile_float_z_order();
     }
 
     /// Move the focused column one place left or right (niri `move-column-left`
@@ -5408,7 +5408,7 @@ impl TilingEngine {
             }
         }
         if newly_shown {
-            self.raise_floats(output_id);
+            self.reconcile_float_z_order();
         }
     }
 
@@ -5892,7 +5892,7 @@ impl TilingEngine {
                 .get(&output)
                 .and_then(|m| m.focus_window)
                 .or(Some(window_id));
-            self.raise_floats(output);
+            self.reconcile_float_z_order();
         }
         true
     }
@@ -7832,6 +7832,7 @@ impl TilingEngine {
         for output_id in self.monitors.keys().copied().collect::<Vec<_>>() {
             self.apply_layout_for_monitor(output_id, backend);
         }
+        self.reconcile_float_z_order();
     }
 
     // -------------------------------------------------------------------------
