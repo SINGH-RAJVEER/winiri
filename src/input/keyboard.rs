@@ -391,7 +391,7 @@ impl KeyboardEngine {
         event_ms: u32,
         settings: bool,
     ) -> Decision {
-        if settings {
+        if settings && !self.closes_settings(vk, pressed) {
             Decision {
                 consume: self.modal_event(vk, pressed),
                 ..Decision::default()
@@ -408,11 +408,41 @@ impl KeyboardEngine {
         now: Instant,
         settings: bool,
     ) -> Option<Action> {
-        if settings {
+        if settings
+            && !self
+                .bindings
+                .get(&key)
+                .is_some_and(|b| Self::kept_for_settings(&b.action))
+        {
             None
         } else {
             self.fallback(key, repeat, now)
         }
+    }
+
+    /// Settings owns the keyboard while it has the focus, except for `close-window`: the
+    /// user must still be able to close it with the same chord as any other window.
+    /// `true` for the first down of an active `close-window` chord, and for the up of a
+    /// key such a chord captured.
+    fn closes_settings(&self, vk: u32, pressed: bool) -> bool {
+        if let Some((_, b)) = self.captured.get(&vk) {
+            return Self::kept_for_settings(&b.action);
+        }
+        let repeat = self.down.get(vk as usize).copied().unwrap_or(true);
+        if !pressed || repeat || modifier(vk) != 0 {
+            return false;
+        }
+        self.bound_key(self.modifiers(), vk).is_some_and(|key| {
+            self.active(key)
+                && self
+                    .bindings
+                    .get(&key)
+                    .is_some_and(|b| Self::kept_for_settings(&b.action))
+        })
+    }
+    /// The actions that still run while Settings has the focus.
+    pub fn kept_for_settings(action: &Action) -> bool {
+        *action == Action::CloseWindow
     }
 
     fn event_inner(&mut self, vk: u32, pressed: bool, now: Instant) -> Decision {
@@ -709,6 +739,31 @@ mod tests {
         let release = e.event_for_surface(0x54, false, t, 0, true);
         assert!(release.consume && release.action.is_none());
         assert!(!e.event_for_surface(0x54, false, t, 0, true).consume);
+    }
+    #[test]
+    fn close_window_still_fires_while_settings_has_the_focus() {
+        let mut e = KeyboardEngine::default();
+        e.configure(
+            &[(8, 0x51, Action::CloseWindow), (8, 0x54, Action::Refresh)],
+            &HashMap::new(),
+        );
+        let t = Instant::now();
+        e.event_for_surface(0x5b, true, t, 0, true);
+        // Other binds stay with Settings.
+        let other = e.event_for_surface(0x54, true, t, 0, true);
+        assert!(!other.consume && other.action.is_none());
+        e.event_for_surface(0x54, false, t, 0, true);
+        // close-window fires, and its up is consumed with it.
+        let down = e.event_for_surface(0x51, true, t, 0, true);
+        assert!(down.consume && down.action == Some(Action::CloseWindow));
+        assert!(e.event_for_surface(0x51, false, t, 0, true).consume);
+        e.event_for_surface(0x5b, false, t, 0, true);
+        // The RegisterHotKey fallback agrees.
+        assert_eq!(
+            e.fallback_for_surface((8, 0x51), false, t, true),
+            Some(Action::CloseWindow)
+        );
+        assert!(e.fallback_for_surface((8, 0x54), false, t, true).is_none());
     }
     #[test]
     fn modal_unbound_down_cannot_turn_into_a_binding_on_repeat() {

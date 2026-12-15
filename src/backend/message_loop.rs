@@ -489,12 +489,26 @@ fn register_hotkeys(
     hotkeys: &[(u32, u32, Action)],
     hook_active: bool,
 ) -> (Vec<i32>, HashMap<i32, Action>, Vec<RefusedBinding>) {
+    register_hotkeys_where(hwnd, hotkeys, hook_active, |_| true)
+}
+
+/// [`register_hotkeys`] for only the binds whose action passes `keep`.  The ids stay the
+/// indices into `hotkeys`, so `WM_HOTKEY` still finds its bind.
+fn register_hotkeys_where(
+    hwnd: HWND,
+    hotkeys: &[(u32, u32, Action)],
+    hook_active: bool,
+    keep: impl Fn(&Action) -> bool,
+) -> (Vec<i32>, HashMap<i32, Action>, Vec<RefusedBinding>) {
     let base_id = 32768i32;
     let mut registered_ids: Vec<i32> = Vec::new();
     let mut refused: Vec<RefusedBinding> = Vec::new();
 
     for (i, (mods, vk, action)) in hotkeys.iter().enumerate() {
         let id = base_id + i as i32;
+        if !keep(action) {
+            continue;
+        }
         // System-critical chords (Win+L, Win+Shift+S, Win+D) must never be
         // registered — even if RegisterHotKey accepts them, the OS intercepts
         // first and the user loses the original behaviour.  Skip silently
@@ -889,7 +903,14 @@ impl MessageLoop {
                 if settings_now != settings_active {
                     unregister_hotkeys(hwnd, &registered_ids);
                     registered_ids = if settings_now {
-                        Vec::new()
+                        // Settings keeps the keyboard, but close-window still closes it.
+                        register_hotkeys_where(
+                            hwnd,
+                            &current_hotkeys,
+                            hook_active,
+                            keyboard::KeyboardEngine::kept_for_settings,
+                        )
+                        .0
                     } else {
                         register_hotkeys(hwnd, &current_hotkeys, hook_active).0
                     };
@@ -1379,6 +1400,12 @@ pub(crate) fn perform_action_on(
         },
         Action::CloseWindow => match target {
             Some(t) => engine.write().close_target(t),
+            // Settings left unmanaged (a window rule) still closes: it is winiri's own.
+            None if window.is_none() && crate::window::foreground_is_settings() => {
+                if let Some(fg) = foreground {
+                    let _ = backend.close_window(fg.hwnd);
+                }
+            }
             None => {
                 info!("close-window: the focused window is not managed by winiri; nothing closed")
             }
