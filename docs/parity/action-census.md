@@ -5,7 +5,7 @@ Pin: niri `e19df12cf81ffe805609fee497da1a097066ad2f`.  Files read from that comm
 argument types, 1791-1915), `niri-config/src/binds.rs` (the KDL `Action` enum, 105-366, and the
 `From<niri_ipc::Action>` conversion, 403-716) and `src/cli.rs` (`niri msg`).  winiri: branch
 `parity-continue-20261030` plus the census lane (`cf8c23a`).  This is the "exhaustive
-pinned action/CLI contract census" the [full-parity plan](../superpowers/plans/2026-10-28-full-parity.md)
+pinned action/CLI contract census" the full-parity plan
 queued; it is the evidence for rows 178, 232 and 257 of
 [matrix B](niri-gaps-config-input-ipc.md).
 

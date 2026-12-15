@@ -132,6 +132,6 @@ secure-desktop isolation as a boundary to preserve, not a feature to bypass.
 
 See [the parity plan](parity/README.md),
 [the Windows hazards in Appendix C](parity/niri-gaps-config-input-ipc.md#appendix-c-windows-only-hazards-with-no-niri-counterpart),
-and the remaining Phase 3 work in the [Phase 1](parity/phase1-report.md) and
-[Phase 2A](parity/phase2a-report.md) reports. The historical unquoted-Run observation
+and the remaining Phase 3 work in the Phase 1 and
+Phase 2A reports. The historical unquoted-Run observation
 is addressed by this formatting fix; elevated-window support is still outstanding.

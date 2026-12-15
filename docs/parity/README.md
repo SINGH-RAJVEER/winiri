@@ -1,8 +1,12 @@
 # niri parity: where winiri really stands (2026-10-24)
 
-These two matrices replace the claims in `docs/PARITY.md`. Each row was checked in
+These two matrices replace the claims in the retired `docs/PARITY.md`. Each row was checked in
 winiri's code (config key parsed, then stored, then acted on), not taken from the docs,
 against niri `main` at e19df12cf8 (2026-10-22; the latest release tag is v26.04).
+
+> The per-lane and per-phase reports, the R4 checkpoint, `next-lanes.md`, `partial-rows-2026-10-30.md`,
+> `config-bounds-census.md` and `live-gate-notes.md` that the matrices below cite by name have been removed
+> from the working tree. Those names are historical references; the files remain in version-control history.
 
 - [Layout and behaviour](niri-gaps-layout-behaviour.md): layout, sizing and arrangement
   actions, focus, fullscreen and maximize, floating, workspaces, monitors, tabs, overview,
@@ -12,10 +16,6 @@ against niri `main` at e19df12cf8 (2026-10-22; the latest release tag is v26.04)
   outputs, non-layout actions, misc and security.
 - [Action and CLI contract census](action-census.md): every pinned niri action (143) and the
   `niri msg` subcommands against winiri's KDL, `winiri-ctl` and typed-IPC entry points.
-- [Partial rows, classified](partial-rows-2026-10-30.md): every `partial` row in both matrices
-  with one primary condition (missing software, evidence not reconciled, hardware, Windows
-  backend difference) and the exact remaining condition, plus the `h95_*` live gates added for
-  the evidence rows.
 
 | Matrix | done | partial | missing | N/A on Windows |
 | --- | --- | --- | --- | --- |
@@ -35,7 +35,7 @@ whose only stated gap was that nothing was live-verified. The two `cursor {}` ro
 the tablet stylus row stay `partial` for their recorded Windows approximations.
 
 **2026-10-28 recount, following the 761/761 `cc3920d` cycle.** 45 rows moved from `partial`
-to `done` — the class-(a-1) list surveyed in [next-lanes.md](next-lanes.md), whose live gates
+to `done` — the class-(a-1) list surveyed in next-lanes.md, whose live gates
 already existed, are dot-sourced into `scripts/live-test.ps1`, and passed in that cycle:
 23 in the layout matrix (lanes L2, T, G, F2, V plus lane B's `h23_*` wheel and lane S's
 `h48_*` urgency gates) and 22 in the config/input/IPC matrix. Every flip was cross-checked
@@ -53,7 +53,7 @@ fixes (h79 PowerShell 5.1 JSON unwrap, h60 idle-frame baseline and held-rect com
 h75 overlay find, h25 warp poll, h15 setup poll), each root-caused against daemon logs and
 per-gate evidence: the harness was racing the event-driven runtime's deferred effects, not
 finding product bugs. The diagnosis and the open event-chain-latency question are recorded
-in [live-gate-notes.md](../live-gate-notes.md).
+in live-gate-notes.md.
 Lane V's H62-H65 rows no longer rest on unit tests alone: the 2026-10-27 cycle passed
 every enforced gate, and its record names the h78 cursor-hiding, h31 focus-history and H65
 tab sets explicitly. The rows keep `partial` only for the Windows approximations and
@@ -116,7 +116,7 @@ BMP test with no display skip; the 245-file base graph and composed native graph
 are recorded in the evidence report. Each result retains
 its own source manifests; these results are not a
 new full desktop cycle. See the
-[R4 evidence and remaining work](2026-10-29-tridaris-r4.md).
+R4 evidence and remaining work.
 
 The later floating-width lifecycle checkpoint `351065a` passed **four width
 regressions**, all **25 height controls**, the **2,070-test suite** and all
@@ -124,7 +124,7 @@ regressions**, all **25 height controls**, the **2,070-test suite** and all
 discard stale floating width indices on reload and workspace transfer; unchanged
 lists retain their indices. This is source qualification; the native-height
 result above remains bound to `69e0eb7`. See the
-[width evidence](2026-10-29-tridaris-r4.md#floating-width-list-lifecycle).
+width evidence.
 
 The tiled-height checkpoint `1cb2a25` passed **18 tiled-height cases**, **three
 follow-up cases**, all **50 height-rule controls**, the **2,091-test suite** and
@@ -134,7 +134,7 @@ replacement/reset, border/indicator constraints, legacy Grow/Shrink and
 nonactivating height layout are source-qualified. All 197 pinned inputs were
 verified; the guarded import changed only four formatted files. This adds no
 native or performance result. See the
-[tiled-height evidence](2026-10-29-tridaris-r4.md#tiled-height-ownership-and-resize).
+tiled-height evidence.
 
 The later durability checkpoint `3d7c8f6` passed **four retention
 cases**, all prior controls and **2,095 Rust tests**, with
@@ -143,7 +143,7 @@ Three same-config reload controls already passed in RED; native minimum-width
 refresh caused the actual 300-to-900 px request loss. At that checkpoint, only the native minimum-width caller
 preserved the height request; generic rule/config synchronization was unchanged.
 The two-file guarded import verifies all 197 inputs. See the
-[durability evidence](2026-10-29-tridaris-r4.md#tiled-height-request-durability).
+durability evidence.
 
 The later lifecycle checkpoint `381ce11` passed **five effective-list
 cases**, **four rule/admission cases**, all prior controls and **2,104 Rust
@@ -154,12 +154,12 @@ old rendered heights to Auto, while unchanged output overrides retain the preset
 index. Constraint refresh preserves existing direct requests and still fills
 missing opening defaults. The four-file guarded import verifies all 197 inputs
 and preserves 193 others. This adds source qualification only; see the
-[lifecycle evidence](2026-10-29-tridaris-r4.md#tiled-height-preset-list-and-constraint-lifecycle).
+lifecycle evidence.
 
 A separate owned run at the same `381ce11` source passed **21/21 native checks**,
 with **34 stable native/IPC observations** and **22 referenced artifacts** at
 actual 96 DPI, covering selected sole/stacked/tabbed height and reload behavior.
-See the [native tiled-height evidence](2026-10-29-tridaris-r4.md#owned-native-tiled-height-lifecycle).
+See the native tiled-height evidence.
 
 The same `381ce11` source then completed a bounded owned target-acknowledgement
 measurement: **10/10 transitions**, with target UI receipt median/max
@@ -170,11 +170,11 @@ resolvable daemon CPU increase, with 27 total managed windows and two owned
 ordinary forms/listeners. This is target-message/bounds acknowledgement, with no
 frame, historical speedup or zero-CPU certification. The first readiness failure
 retains its zero-input diagnostics; full R3 remains failed. See the
-[performance endpoints and context](2026-10-29-tridaris-r4.md#owned-target-acknowledgement-performance).
+performance endpoints and context.
 
 **Lane CFG config-bounds and reload checkpoint (`109de46`, `b524943`).** winiri's numeric
 config bounds are now niri's: every numeric or ranged option was compared with the pinned
-decoder and recorded in [config-bounds-census.md](config-bounds-census.md) (type, range and
+decoder and recorded in config-bounds-census.md (type, range and
 error with file:line, winiri before/after, regression). Integer options reject decimals instead
 of rounding, window-rule sizes are `u16`, `opacity`/`geometry-corner-radius` take niri's
 unbounded range, and options Windows cannot apply (`accel-speed`, `pinch-sensitivity`,
@@ -209,10 +209,10 @@ remain partial for physical mixed-DPI and remaining lifecycle routes. The lifecy
 checkpoint qualifies its listed source cases; earlier floating native evidence
 retains its own source binding.
 Appearance scaling, other height lifecycle routes, input/config semantics and
-hardware evidence remain open. See the [full-parity plan](../superpowers/plans/2026-10-28-full-parity.md)
+hardware evidence remain open. See the full-parity plan
 for the active work; a gate count alone is not full parity.
 
-**2026-10-30 partial-row reconcile (Lane EVIDENCE).** [partial-rows-2026-10-30.md](partial-rows-2026-10-30.md)
+**2026-10-30 partial-row reconcile (Lane EVIDENCE).** partial-rows-2026-10-30.md
 classifies all 92 rows that were partial at that base by one primary condition: **5 missing or incorrect software, 15
 implemented but evidence not reconciled, 37 hardware evidence unavailable, 35 Windows backend
 differences**. The matrix totals are unchanged — **164 done / 45 partial / 17 N/A** (layout) and
@@ -255,9 +255,9 @@ Earlier checkpoints (layout; config): Phase 2A (`b702890`) was 53 / 58 / 100 / 1
 11 / 87 / 91 / 70. Unqualified line numbers in both files refer to commit `1532635`;
 phase-labelled rows relocate the changed code by function name. Each matrix ends with a list
 of the working-tree edits that were in flight during the original audit. The
-[Phase 1](phase1-report.md), [Phase 2A](phase2a-report.md) and
-[Phase 2C Lane D](phase2c-lane-d-report.md), [Lane H](lane-h-report.md) and
-[Lane S](lane-s-report.md) reports distinguish live verification from unit tests.
+Phase 1, Phase 2A and
+Phase 2C Lane D, Lane H and
+Lane S reports distinguish live verification from unit tests.
 
 ## Plan
 
@@ -267,7 +267,7 @@ GUI-subsystem build with a log file, crash-safe hidden windows, Escape reaches
 applications, the overview no longer freezes, `move-column-left/right` swaps. Verified by
 `scripts/live-test.ps1` on a spare Windows 11 laptop.
 
-**Phase 1, done (`02e8aab`..`6ea45e4`, [report](phase1-report.md)), safe to daily-drive (P0):** unknown
+**Phase 1, done (`02e8aab`..`6ea45e4`, report), safe to daily-drive (P0):** unknown
 modifiers are rejected and `Mod` is tied to `mod-key`; `spawn` and `spawn-at-startup` keep their
 arguments and search PATH; every action targets the real foreground window, floating ones
 included; minimized windows leave no gap; floating windows belong to their workspace;
@@ -279,7 +279,7 @@ back after a crash); monitor unplug keeps the windows (**unit-tested only: the t
 display**); hiding inactive workspaces by shell cloaking so windows stay in the taskbar and Alt+Tab is
 there as the opt-in `hide-method "cloak"` (`SW_HIDE` stays the default).
 
-**Phase 2A, done (`0a0bb75`..`b702890`, [report](phase2a-report.md)):** a real KDL parser with visible
+**Phase 2A, done (`0a0bb75`..`b702890`, report):** a real KDL parser with visible
 errors (a bad config is never applied half; `cooldown-ms=` and `repeat=false` act); window rules that act
 (`open-on-output`, `open-on-workspace`, `open-floating`, `open-fullscreen`, `open-maximized`, `open-focused`,
 default sizes, size limits, opacity that follows the window); the fullscreen and maximize model (the window keeps
@@ -291,16 +291,16 @@ and `--id`).
 configured analytic spring/easing motion, active-only tabbed columns, live DWM workspace/recent previews
 and a monitor-fitting Important Hotkeys sheet. The complete locked integrated run passed **440 gates,
 0 failed**, including all **102 H16–H21** checks and retained Lane B/D gates; 1114 library + 7 CLI tests
-pass. [The Phase 2B report](phase2b-report.md) separates current evidence, earlier-run findings and
+pass. The Phase 2B report separates current evidence, earlier-run findings and
 remaining compositor approximations. Recent/modal input uses Lane B's existing dispatcher, primary
 keyboard engine and pointer/focus architecture, not the older keyboard relay thread. No new dependency,
 idle timer or always-on thread; passive decoration HWNDs are lazy and transient UI is session-local.
 
-**Phase 2C Lane B ([report](phase2c-input-report.md)):** primary low-level keyboard bindings,
+**Phase 2C Lane B (report):** primary low-level keyboard bindings,
 mouse/wheel bindings and event-driven pointer focus are retained. Other Phase 2 work still includes
 full live sign-off of Lane S screenshot/system actions and the explicit partial rows in both matrices.
 
-**Phase 2C, Lane D ([report](phase2c-lane-d-report.md)):** focused-output and focused-window PNG
+**Phase 2C, Lane D (report):** focused-output and focused-window PNG
 screenshots, the clipboard, `screenshot-path` and capture events/notifications are implemented.
 H26-H28 verify both hotkeys, saved PNG content, clipboard and null-on-reload live. Output
 identity matching, startup focus, reload-to-real-DPI and explicit-current-mode no-op pass H29;
@@ -308,7 +308,7 @@ physical mode/position/rotation/off changes are synthetic-unit-tested only and n
 on this laptop. Screenshot selection UI/action flags and output limitations remain explicit in
 the matrices/report. Other Phase 2 lanes are separate work.
 
-**Lane S ([report](lane-s-report.md)), implementation with incomplete desktop sign-off:**
+**Lane S (report), implementation with incomplete desktop sign-off:**
 frozen screenshot selection, per-capture options/nonfocusing ids and shared non-layout
 system actions are implemented. Warning-denied release build/check and 1241 library +
 14 CLI tests pass. The interrupted desktop run persisted 18/21 Lane S gates passing
@@ -316,7 +316,7 @@ system actions are implemented. Warning-denied release build/check and 1241 libr
 H49 gates unreached. No full summary or new integrated gate total is claimed. The
 formatter and locked rerun still require runner permission; real power mutations are
 never part of validation.
-**Phase 2C Lane F2 ([report](phase2c-lane-f-report.md)):** structured focus,
+**Phase 2C Lane F2 (report):** structured focus,
 workspace and monitor actions are connected to the integrated B/2B dispatcher and H IPC,
 retaining G's width intent, strip/strut policy and remembered tile/column selection.
 Workspace names, visible order and stable IPC identity are independent; native occurrence
@@ -325,7 +325,7 @@ H30–H34 exercise CLI and typed IPC on the single-display desktop; cross-output
 EDID preferences and hotplug are unit-tested only. Named fallback placement and nested
 workspace layout overrides remain open. The saved desktop run has 519 pass / 15 fail;
 the final floating-memory/target fixes and revised harness remain unvalidated live (see report).
-**Lane K, provisional ([report](lane-k-report.md)):** on-demand DWM thumbnail open,
+**Lane K, provisional (report):** on-demand DWM thumbnail open,
 close, two-sided workspace and resize effects reuse the existing input pump/active-only
 driver. The saved lane-local run at `267a612` has **497 pass / 6 fail**, with all ten
 H54–H57 checks passing; the six H22 checks were not reached after another Terminal
@@ -334,7 +334,7 @@ Windows approximations and remaining partial rows; matrix status totals are unch
 [PERF.md](../PERF.md#lane-k-transient-compositor-checkpoint-2026-10-26) records individual
 animation samples and same-process idle endpoints, not a zero-cost or leak-free claim.
 
-**Lane V ([report](lane-v-report.md)):** the configured overview camera, pointer/touch/
+**Lane V (report):** the configured overview camera, pointer/touch/
 touchpad interaction, hot corners, explicit tab display and the clickable tab indicator,
 ported onto the stable-workspace head. Every row it touches is `partial (Lane V; ... live
 pending lead cycle)` until H62-H65 pass in the lead's locked desktop run; the totals
@@ -375,7 +375,7 @@ tests and both release builds**. A separate real BMP test passed without a
 display skip from a new frozen copy containing 251 files. Native admission-focus, physical
 mixed-DPI and the full desktop cycle remain pending; the failed full R3 stays
 recorded. All 485 matrix feature/status pairs remain unchanged: **303/396 done
-(76.5%), 93 partial, 89 N/A**. See the [R4 checkpoint](2026-10-29-tridaris-r4.md#explicit-focus-during-recent-admission).
+(76.5%), 93 partial, 89 N/A**. See the R4 checkpoint.
 
 **2026-10-30 action and CLI contract census.** [action-census.md](action-census.md) runs niri's own
 KDL node, CLI words and typed JSON for all 143 pinned actions through winiri's parsers, with the

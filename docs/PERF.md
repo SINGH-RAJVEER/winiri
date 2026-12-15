@@ -441,7 +441,7 @@ at `.scratch/lane-k-first-live`; raw values and binary SHA-256 are in
 The binary hash is `EEEF13856581E245474AADD26EE3DFD28DFBD74FF8681FCFD5F5E3173632AFE1`.
 TRIDARIS x64, one 1366×768 display at 96 DPI, release build with warnings denied.
 The saved report has **497 pass / 6 fail**, including all ten H54–H57 passes;
-[the Lane K report](parity/lane-k-report.md) explains the H22 foreground abort.
+the Lane K report explains the H22 foreground abort.
 No additional live run was made for this documentation update.
 
 ### Animation observations
@@ -495,7 +495,7 @@ multiple displays, non-96-DPI and isolated GPU/frame-pacing costs remain unmeasu
 
 The Rust tree is unchanged from `d84f04b4b56107f86c4af6eb1016288b583016f5`.
 Locations below refer to that tree, not other lanes' in-flight changes. The starting
-list was [Phase 2A's report](parity/phase2a-report.md#timers-and-threads-phase-4-should-remove-noticed-none-added-in-phase-2a).
+list was Phase 2A's report.
 Two corrections: the main loop also arms a 1 ms Ctrl-C timeout **each iteration**, and
 the workspace indicator's 16 ms timer continues **while hidden**, not just during fades.
 

@@ -18,7 +18,7 @@ New `winiri-ctl` subcommand? IPC message?
 **niri equivalent (if any)**
 
 Link to the matching niri feature, doc, or commit if this is a parity ask. See
-`docs/PARITY.md` for what's already shipped vs missing.
+`docs/parity/README.md` for what's already shipped vs missing.
 
 **Alternatives you've considered**
 

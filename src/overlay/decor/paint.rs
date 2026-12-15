@@ -1557,7 +1557,7 @@ pub(crate) mod tests {
             println!("{label:<52} {us:>10.1} us");
             us
         }
-        // One of three columns on 1366x768 (the PERF-memory-notes geometry), at 96 DPI with
+        // One of three columns on 1366x768 (the geometry of the old memory analysis), at 96 DPI with
         // the shipped style: 4 px band, 3 px ring, 8 px window corners.
         let tile = Rect::new(5, 5, 449, 722);
         let (w, h) = (459, 732);
