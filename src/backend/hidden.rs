@@ -421,6 +421,13 @@ pub(super) fn request_show(hwnd: isize, preserve_cloak: bool) -> bool {
     }
 }
 
+/// A show whose request never started (`ShowWindowAsync` refused) is no longer
+/// pending: the next show must submit it again instead of waiting for an
+/// acknowledgement that will not come. The hide stays recorded.
+pub(super) fn abandon_show(hwnd: isize) {
+    REGISTRY.lock().showing.retain(|&pending| pending != hwnd);
+}
+
 pub(super) fn acknowledge_show(hwnd: isize) {
     let mut registry = REGISTRY.lock();
     if registry.showing.contains(&hwnd) && registry.remove(hwnd) {

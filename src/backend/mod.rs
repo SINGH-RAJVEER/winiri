@@ -1436,14 +1436,18 @@ impl BackendHandle {
             return Ok(());
         }
         if show {
-            let needs_native_show = hidden::request_show(hwnd, composited);
-            if !composited {
-                // A no-op unless this run cloaked the window.
-                let _ = cloak::uncloak(hwnd);
+            // A cloak record goes only once the uncloak has worked: if the shell
+            // refuses (Explorer restarting), the window is still cloaked and the
+            // record is what quitting or the next start shows it again from.
+            let needs_native_show = hidden::request_show(hwnd, true);
+            // A no-op unless this run cloaked the window.
+            if !composited && cloak::uncloak(hwnd) {
+                hidden::forget_cloak(hwnd);
             }
             if needs_native_show {
-                unsafe {
-                    let _ = ShowWindowAsync(hwnd_win, SW_SHOWNA);
+                let started = unsafe { ShowWindowAsync(hwnd_win, SW_SHOWNA) }.as_bool();
+                if !started && unsafe { !IsWindowVisible(hwnd_win).as_bool() } {
+                    hidden::abandon_show(hwnd);
                 }
             }
             return Ok(());
