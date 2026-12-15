@@ -32,6 +32,32 @@ pub(super) struct OverviewCamera {
     pub render_index: f64,
     /// The in-flight vertical pan: the animation and the index it heads for.
     pub pan: Option<(Animation, f64)>,
+    /// The zoom-out progress and card wallpaper fade when the camera last changed
+    /// direction ([`wallpaper_fade`]). Opening starts at (0, 0).
+    wallpaper_anchor: (f64, f64),
+}
+
+/// How much of the cards' wallpaper to draw at zoom-out `progress` (0: normal view,
+/// 1: fully zoomed out). Opening fades it in from nothing, so the overview's first
+/// frame is the plain backdrop rather than a full-screen wallpaper card. Closing fades
+/// it back to full, so the last frame matches the desktop the overview hands back to.
+/// Both run from `anchor`, the (progress, fade) where the direction last changed, so
+/// reversing mid-animation never jumps.
+pub(super) fn wallpaper_fade(progress: f64, closing: bool, anchor: (f64, f64)) -> f64 {
+    let (from, fade) = anchor;
+    let remaining = 1.0 - fade;
+    let fade = if closing {
+        if from <= 0.0 {
+            1.0
+        } else {
+            1.0 - remaining * (progress / from)
+        }
+    } else if from >= 1.0 {
+        1.0
+    } else {
+        fade + remaining * ((progress - from) / (1.0 - from))
+    };
+    fade.clamp(0.0, 1.0)
 }
 impl OverviewCamera {
     pub fn animating(&self) -> bool {
@@ -208,6 +234,7 @@ impl TilingEngine {
         if self.overview_camera.closing {
             return true;
         }
+        self.overview_camera.wallpaper_anchor = self.overview_wallpaper_anchor();
         self.overview_camera.closing = true;
         self.retarget_overview_vertical_camera();
         if let Some(output) = self.overview_camera.output {
@@ -218,6 +245,20 @@ impl TilingEngine {
         }
         self.start_overview_camera(1.0);
         self.overview_close_animating()
+    }
+
+    /// How far the camera has zoomed out towards the configured zoom (0..=1).
+    fn overview_zoom_progress(&self) -> f64 {
+        let target = overview_geometry::configured_zoom(self.overview_options().zoom);
+        ((1.0 - self.overview_zoom()) / (1.0 - target)).clamp(0.0, 1.0)
+    }
+
+    /// The (progress, fade) to anchor the card wallpaper fade at as the camera turns.
+    fn overview_wallpaper_anchor(&self) -> (f64, f64) {
+        let progress = self.overview_zoom_progress();
+        let camera = &self.overview_camera;
+        let fade = wallpaper_fade(progress, camera.closing, camera.wallpaper_anchor);
+        (progress, fade)
     }
 
     fn overview_close_animating(&self) -> bool {
@@ -332,6 +373,7 @@ impl TilingEngine {
         };
         if self.overview.is_some() {
             if self.overview_camera.closing {
+                self.overview_camera.wallpaper_anchor = self.overview_wallpaper_anchor();
                 self.overview_camera.closing = false;
                 self.overview_camera.selected_float = None;
                 self.start_overview_camera(overview_geometry::configured_zoom(
@@ -366,6 +408,7 @@ impl TilingEngine {
         self.overview_camera.render_index = self.overview_camera_target(output).unwrap_or(0.0);
         self.overview_camera.pan = None;
         self.overview_camera.keyboard_navigation_pointer = None;
+        self.overview_camera.wallpaper_anchor = (0.0, 0.0);
         self.start_overview_camera(overview_geometry::configured_zoom(
             self.overview_options().zoom,
         ));
@@ -598,6 +641,12 @@ impl TilingEngine {
             tiles,
             appearance,
             zoom,
+            wallpaper: (wallpaper_fade(
+                shift_progress,
+                self.overview_camera.closing,
+                self.overview_camera.wallpaper_anchor,
+            ) * 255.0)
+                .round() as u8,
         })
     }
 
@@ -973,6 +1022,35 @@ mod tests {
         assert!(shown(&e));
         e.tick_animations_with_backend(60_000, &backend);
         assert!(!e.has_active_animations());
+    }
+
+    #[test]
+    fn opening_fades_the_card_wallpaper_in_from_the_backdrop() {
+        let open = (0.0, 0.0);
+        assert_eq!(
+            wallpaper_fade(0.0, false, open),
+            0.0,
+            "first frame: backdrop only"
+        );
+        assert_eq!(wallpaper_fade(0.5, false, open), 0.5);
+        assert_eq!(wallpaper_fade(1.0, false, open), 1.0);
+        // Closing from fully open keeps the wallpaper, for a seamless handback.
+        let closed_open = (1.0, 1.0);
+        assert_eq!(wallpaper_fade(0.6, true, closed_open), 1.0);
+        assert_eq!(wallpaper_fade(0.0, true, closed_open), 1.0);
+    }
+
+    #[test]
+    fn reversing_mid_animation_does_not_jump_the_wallpaper() {
+        // Closed while half open: fade from 0.4 back up to full at the normal view.
+        let anchor = (0.4, wallpaper_fade(0.4, false, (0.0, 0.0)));
+        assert!((wallpaper_fade(0.4, true, anchor) - 0.4).abs() < 1e-9);
+        assert!((wallpaper_fade(0.2, true, anchor) - 0.7).abs() < 1e-9);
+        assert_eq!(wallpaper_fade(0.0, true, anchor), 1.0);
+        // Reopened while closing: continue from there up to full when zoomed out.
+        let reopen = (0.2, wallpaper_fade(0.2, true, anchor));
+        assert!((wallpaper_fade(0.2, false, reopen) - 0.7).abs() < 1e-9);
+        assert_eq!(wallpaper_fade(1.0, false, reopen), 1.0);
     }
 
     #[test]

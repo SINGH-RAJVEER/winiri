@@ -7,7 +7,8 @@ use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
-use super::Action;
+use super::keynames::{MOD_REMAPPED_WIN, REMAPPED_WIN_KEYS};
+use super::{Action, MOD_WIN};
 
 pub(super) const VK_RETURN: u32 = 0x0D;
 
@@ -132,6 +133,7 @@ pub fn system_critical(mods: u32, vk: u32) -> bool {
 pub struct KeyboardEngine {
     bindings: HashMap<(u32, u32), Binding>,
     down: [bool; 256],
+    remapped_win: bool,
     // Snapshot on the first down: release binds don't depend on modifiers still held.
     captured: HashMap<u32, ((u32, u32), Binding)>,
     overview_open: Option<Arc<AtomicBool>>,
@@ -159,6 +161,7 @@ impl Default for KeyboardEngine {
         Self {
             bindings: HashMap::new(),
             down: [false; 256],
+            remapped_win: false,
             captured: HashMap::new(),
             overview_open: None,
             overview_enter_down: false,
@@ -249,11 +252,23 @@ impl KeyboardEngine {
     /// so the key itself usually matches.  When it does not, the same physical key's Latin
     /// (US) virtual key is tried — niri's Latin-key fallback (wiki:Configuration:-Key-Bindings).
     fn bound_key(&self, mods: u32, vk: u32) -> Option<(u32, u32)> {
-        if self.bindings.contains_key(&(mods, vk)) {
-            return Some((mods, vk));
+        let remapped = (self.remapped_win_down() && !self.down[0x5B] && !self.down[0x5C])
+            .then_some((mods & !MOD_WIN) | MOD_REMAPPED_WIN);
+        let binding_at = |vk| {
+            remapped
+                .into_iter()
+                .chain(Some(mods))
+                .map(|mods| (mods, vk))
+                .find(|key| self.bindings.contains_key(key))
+        };
+        if let Some(key) = binding_at(vk) {
+            return Some(key);
         }
         let latin = self.latin.as_ref()?.latin_key(vk)?;
-        (latin != vk && self.bindings.contains_key(&(mods, latin))).then_some((mods, latin))
+        if latin == vk {
+            return None;
+        }
+        binding_at(latin)
     }
     pub fn configure(
         &mut self,
@@ -279,10 +294,36 @@ impl KeyboardEngine {
                 )
             })
             .collect();
+        self.remapped_win = self
+            .bindings
+            .keys()
+            .any(|(mods, _)| mods & MOD_REMAPPED_WIN != 0);
         // Keep down/captured: reloading with a held key must never leak an unmatched up.
     }
+    pub(crate) fn uses_remapped_win(&self) -> bool {
+        self.remapped_win
+    }
+
+    fn remapped_win_down(&self) -> bool {
+        self.remapped_win && REMAPPED_WIN_KEYS.iter().any(|&vk| self.is_down(vk))
+    }
+
+    pub(crate) fn sync_remapped_win(&mut self, is_down: impl Fn(u32) -> bool) {
+        // Switching to the lock screen can take the key-up off this desktop.
+        if self.remapped_win_down() {
+            for vk in REMAPPED_WIN_KEYS {
+                self.down[vk as usize] = is_down(vk);
+            }
+        }
+    }
+
     pub fn modifiers(&self) -> u32 {
-        super::keynames::modifiers_from_pressed(&self.down)
+        let native = super::keynames::modifiers_from_pressed(&self.down);
+        if self.remapped_win_down() {
+            native | MOD_WIN
+        } else {
+            native
+        }
     }
     pub fn inhibited(&self) -> bool {
         self.inhibited
@@ -375,7 +416,7 @@ impl KeyboardEngine {
         };
         let repeat = *slot;
         *slot = pressed;
-        if modifier(vk) != 0 {
+        if modifier(vk) != 0 || (self.remapped_win && REMAPPED_WIN_KEYS.contains(&vk)) {
             return Decision::default();
         }
         if vk == VK_RETURN {
@@ -928,6 +969,49 @@ mod tests {
         assert!(!e.event(0x54, true, t).consume);
         assert!(!e.event(0x54, false, t).consume);
     }
+    #[test]
+    fn remapped_windows_keys_enable_l_and_keep_other_win_bindings() {
+        for vk in REMAPPED_WIN_KEYS {
+            let mut keyboard = KeyboardEngine::default();
+            let config =
+                crate::config::parse_kdl_config("binds { RemappedWin+L { focus-column-right; } }")
+                    .unwrap();
+            let bind = &config.binds.hotkeys[0];
+            let modifiers = bind.resolve_modifiers(MOD_WIN).unwrap();
+            let l = bind.vk_code().unwrap();
+            keyboard.configure(
+                &[
+                    (modifiers, l, bind.parse_action().unwrap()),
+                    (MOD_WIN, l, Action::Quit),
+                    (MOD_WIN, VK_RETURN, Action::Refresh),
+                ],
+                &HashMap::new(),
+            );
+            assert!(!keyboard.fallback_allowed((modifiers, l)));
+            let now = Instant::now();
+            keyboard.event(0x5B, true, now);
+            assert!(!keyboard.event(l, true, now).consume);
+            keyboard.event(l, false, now);
+            keyboard.event(0x5B, false, now);
+
+            keyboard.event(vk, true, now);
+            assert_eq!(keyboard.modifiers(), MOD_WIN);
+            assert_eq!(
+                keyboard.event(l, true, now).action,
+                Some(Action::FocusColumnRight)
+            );
+            assert!(keyboard.event(l, false, now).consume);
+            assert_eq!(
+                keyboard.event(VK_RETURN, true, now).action,
+                Some(Action::Refresh)
+            );
+            keyboard.event(VK_RETURN, false, now);
+            keyboard.sync_remapped_win(|_| false);
+            assert_eq!(keyboard.modifiers(), 0);
+            assert!(!keyboard.event(l, true, now).consume);
+        }
+    }
+
     #[test]
     fn all_denylisted_chords_are_unbound_even_in_hook() {
         for (m, v) in [(8, 0x4C), (8, 0x44), (12, 0x53)] {

@@ -2583,6 +2583,38 @@ mod tests {
     }
 
     #[test]
+    fn shipped_win_enter_dispatches_lock_on_release() {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{VK_LWIN, VK_RETURN};
+
+        let config =
+            crate::config::parse_kdl_config(include_str!("../../resources/default_config.kdl"))
+                .unwrap();
+        let mut engine = TilingEngine::new(crate::layout::LayoutConfig::from_config(&config));
+        engine.set_full_config(config);
+        let (hotkeys, options) = build_hotkey_list(&Arc::new(parking_lot::RwLock::new(engine)));
+
+        let mut keyboard = keyboard::KeyboardEngine::default();
+        keyboard.configure(&hotkeys, &options);
+        let now = std::time::Instant::now();
+        let win = u32::from(VK_LWIN.0);
+        let enter = u32::from(VK_RETURN.0);
+        keyboard.event(win, true, now);
+        let first = keyboard.event(enter, true, now);
+        assert!(first.consume);
+        assert!(first.action.is_none());
+        let repeat = keyboard.event(enter, true, now);
+        assert!(repeat.consume);
+        assert!(repeat.action.is_none());
+        keyboard.event(win, false, now);
+        let release = keyboard.event(enter, false, now);
+        assert!(release.consume);
+        assert_eq!(
+            release.action,
+            Some(Action::System(SystemAction::LockSession))
+        );
+    }
+
+    #[test]
     fn pinned_hotkey_runtime_snapshot_preserves_literal_mod_spawn_eligibility() {
         // Ctrl and Mod resolve to the same Win32 mask here. Only the literal
         // Mod bind qualifies for automatic spawn curation in pinned niri.

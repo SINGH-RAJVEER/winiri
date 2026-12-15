@@ -479,7 +479,13 @@ unsafe extern "system" fn keyboard_hook_callback(
         return LRESULT(1);
     }
     let now = Instant::now();
-    let modal_modifiers = crate::input::keyboard::ENGINE.lock().modifiers();
+    let modal_modifiers = {
+        let mut keyboard = super::keyboard::ENGINE.lock();
+        if !super::keynames::REMAPPED_WIN_KEYS.contains(&vk) {
+            keyboard.sync_remapped_win(async_key_down);
+        }
+        keyboard.modifiers()
+    };
     if let Some(consumed) = crate::overlay::screenshot_ui::key_event(
         vk,
         pressed,
@@ -742,7 +748,7 @@ fn cancel_grab_on_shutdown() {
 /// existing input semantics. Called before modal key handlers can consume Escape/up.
 fn cancel_move_on_key(vk: u32, pressed: bool) {
     let escape = pressed && vk == VK_ESCAPE;
-    if !escape && (pressed || crate::input::keyboard::modifier(vk) == 0) {
+    if !escape && (pressed || !tracked_modifier(vk)) {
         return;
     }
     let modifiers = KEY_IS_DOWN.iter().enumerate().fold(0, |mods, (vk, down)| {
@@ -752,9 +758,19 @@ fn cancel_move_on_key(vk: u32, pressed: bool) {
             mods
         }
     });
+    let modifiers = modifiers
+        | remapped_win_modifier(|vk| {
+            KEY_IS_DOWN[vk as usize].load(std::sync::atomic::Ordering::Relaxed)
+        });
     cancel_grab_if(
         |grab| matches!(grab, GrabState::Move(g) if escape || g.modifiers_released(modifiers)),
     );
+}
+
+fn tracked_modifier(vk: u32) -> bool {
+    super::keyboard::modifier(vk) != 0
+        || (super::keynames::REMAPPED_WIN_KEYS.contains(&vk)
+            && super::keyboard::ENGINE.lock().uses_remapped_win())
 }
 
 /// Check if a grab is currently active
@@ -770,21 +786,35 @@ pub fn current_grab() -> GrabState {
     HOOK_STATE.lock().grab.clone()
 }
 
+fn async_key_down(vk: u32) -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+    unsafe { GetAsyncKeyState(vk as i32) as u16 & 0x8000 != 0 }
+}
+
+fn remapped_win_modifier(is_down: impl Fn(u32) -> bool) -> u32 {
+    if super::keynames::REMAPPED_WIN_KEYS.into_iter().any(is_down)
+        && super::keyboard::ENGINE.lock().uses_remapped_win()
+    {
+        super::MOD_WIN
+    } else {
+        0
+    }
+}
+
 /// Read modifiers from the OS as well when the keyboard hook is unavailable.
 fn pointer_modifiers() -> u32 {
-    use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
     let flags = [(0x12, 1), (0x11, 2), (0x10, 4), (0x5B, 8), (0x5C, 8)]
         .iter()
         .fold(0, |mods, (vk, flag)| {
-            if unsafe { GetAsyncKeyState(*vk) } as u16 & 0x8000 != 0 {
+            if async_key_down(*vk) {
                 mods | flag
             } else {
                 mods
             }
         });
     super::keynames::normalize_observed_modifiers(
-        flags,
-        unsafe { GetAsyncKeyState(0xA5) } as u16 & 0x8000 != 0,
+        flags | remapped_win_modifier(async_key_down),
+        async_key_down(0xA5),
     )
 }
 

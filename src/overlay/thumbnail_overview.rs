@@ -118,6 +118,14 @@ pub struct OverviewFrame {
     pub tiles: HashMap<WindowId, OverviewTile>,
     pub appearance: OverviewConfig,
     pub zoom: f64,
+    /// How much of the workspace cards' wallpaper to draw (255: all of it). Opening
+    /// fades it in from the bare backdrop, so the first frame is the backdrop.
+    pub wallpaper: u8,
+}
+
+/// `opacity` scaled by `fade` (both 255: opaque).
+pub(crate) fn fade_opacity(opacity: u8, fade: u8) -> u8 {
+    ((opacity as u32 * fade as u32 + 127) / 255) as u8
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -641,7 +649,8 @@ mod win {
                         .iter()
                         .map(|ws| (ws.rect, ws.opacity)))
                 || self.scene.appearance != scene.appearance
-                || self.scene.zoom != scene.zoom;
+                || self.scene.zoom != scene.zoom
+                || self.scene.wallpaper != scene.wallpaper;
             self.bounds = bounds;
             self.scene = scene;
             self.thumbnails.retain(|id, thumbnail| {
@@ -823,12 +832,16 @@ mod win {
                 );
                 if let Some(wallpaper) = self.wallpaper.pixels() {
                     for ws in &self.scene.context.workspaces {
+                        let opacity = super::fade_opacity(ws.opacity, self.scene.wallpaper);
+                        if opacity == 0 {
+                            continue;
+                        }
                         appearance::workspace_wallpaper(
                             &mut self.background,
                             wallpaper,
                             self.bounds,
                             ws.rect,
-                            ws.opacity,
+                            opacity,
                         );
                     }
                 }
@@ -862,14 +875,14 @@ mod win {
                 let mut previous_bottom = 0;
                 let _ = SetBkMode(dc, TRANSPARENT);
                 let _ = SetTextColor(dc, COLORREF(0x00df_d8d0));
+                // The configured backdrop, as the COLORREF the card placeholder fades from.
+                let [br, bg, bb, _] = self.scene.appearance.backdrop_color;
+                let backdrop = (bb as u32) << 16 | (bg as u32) << 8 | br as u32;
                 for ws in &context.workspaces {
                     let r = local(ws.rect, self.bounds);
-                    if self.wallpaper.pixels().is_none() {
-                        fill(
-                            dc,
-                            r,
-                            super::blend_colorref(WORKSPACE, BACKDROP, ws.opacity),
-                        );
+                    let opacity = super::fade_opacity(ws.opacity, self.scene.wallpaper);
+                    if self.wallpaper.pixels().is_none() && opacity > 0 {
+                        fill(dc, r, super::blend_colorref(WORKSPACE, backdrop, opacity));
                     }
                     ring(dc, r, if ws.active { HOVER } else { BACKDROP }, 1);
                     let caption =
@@ -1390,6 +1403,7 @@ mod tests {
             tiles: HashMap::from([(window, tile)]),
             appearance: OverviewConfig::default(),
             zoom: 0.5,
+            wallpaper: 255,
         };
         sink.enter(frame.clone());
         sink.update(frame.clone());

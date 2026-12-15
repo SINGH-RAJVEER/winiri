@@ -11,6 +11,9 @@ use super::{ModifierError, MOD_ALT, MOD_CTRL, MOD_SHIFT, MOD_WIN};
 /// Internal hook-only modifier, never a `RegisterHotKey` flag. Windows AltGr is
 /// the observed Ctrl+right-Alt pair; ordinary Ctrl+left-Alt remains distinct.
 pub const MOD_ALTGR: u32 = 0x0010;
+/// Hook-only modifier for Windows keys already mapped to F24 and F22 by the OS.
+pub const MOD_REMAPPED_WIN: u32 = 0x0020;
+pub(crate) const REMAPPED_WIN_KEYS: [u32; 2] = [0x87, 0x85]; // F24, F22
 const WINDOWS_MODIFIERS: u32 = MOD_ALT | MOD_CTRL | MOD_SHIFT | MOD_WIN;
 
 fn canonical_name(name: &str) -> String {
@@ -279,6 +282,7 @@ pub fn resolve_modifiers(names: &[String], mod_key: u32) -> Result<u32, Modifier
             "alt" => MOD_ALT,
             "shift" => MOD_SHIFT,
             "super" | "win" | "meta" => MOD_WIN,
+            "remappedwin" => MOD_REMAPPED_WIN,
             "altgr" | "mod5" | "isolevel3shift" => MOD_ALTGR,
             "mod3" | "isolevel5shift" => {
                 return Err(ModifierError::Unsupported(name.to_string()));
