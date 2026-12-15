@@ -5,6 +5,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.3.2] — 2026-12-16
+
 - Winiri checks for updates: two minutes after it starts and then once a day it asks GitHub for
   the latest release, and a notification says when a newer version is out. The tray menu has
   **Check for updates**, and **Install update** once one is found; Settings has both switches
@@ -13,6 +15,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   found: Winiri closes, Windows asks for administrator rights once, and Winiri starts again on
   the new version. New `check-for-updates` and `install-update` actions do the same from a key
   or `winiri-ctl action`.
+- The tests read the example configs that were removed from the repository, so they no longer
+  built; they now carry their own snippets ([#46](https://github.com/SINGH-RAJVEER/winiri/issues/46)).
 
 ## [0.3.1] — 2026-12-15
 
@@ -1558,6 +1562,7 @@ Initial public release. See `docs/PROGRESS.md` for the full feature matrix.
 - A handful of anti-cheat shims dislike `WH_MOUSE_LL` — disable the mouse
   hook in those games
 
-[Unreleased]: https://github.com/SINGH-RAJVEER/winiri/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/SINGH-RAJVEER/winiri/compare/v0.3.2...HEAD
+[0.3.2]: https://github.com/SINGH-RAJVEER/winiri/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/SINGH-RAJVEER/winiri/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/SINGH-RAJVEER/winiri/compare/v0.1.0...v0.3.0
