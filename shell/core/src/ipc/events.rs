@@ -596,7 +596,7 @@ mod tests {
         assert_eq!(bar.center, [Module::Unknown]);
         assert_eq!(bar.right, [Module::Tray, Module::Clock]);
         assert!(!Module::Unknown.is_implemented());
-        assert!(!Module::Tray.is_implemented());
+        assert!(Module::Tray.is_implemented());
         assert!(Module::Clock.is_implemented());
     }
 

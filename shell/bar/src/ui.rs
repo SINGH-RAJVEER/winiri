@@ -222,7 +222,12 @@ impl Modules<'_> {
                 PanelKind::Power,
                 |b| b,
             )),
-            Module::Tray | Module::Unknown => {
+            Module::Tray => {
+                let state = self.services().tray.read(self.app).state()?;
+                let content = widgets::tray::module(theme, state, self.edge)?;
+                Some(self.button("tray", content, PanelKind::Tray, |b| b))
+            }
+            Module::Unknown => {
                 log_unimplemented_once(module);
                 None
             }

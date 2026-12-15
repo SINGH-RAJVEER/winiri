@@ -36,6 +36,7 @@ use winiri_shell_core::providers::media::Media;
 use winiri_shell_core::providers::network::Network;
 use winiri_shell_core::providers::notifications::Notifications;
 use winiri_shell_core::providers::power::Power;
+use winiri_shell_core::providers::tray::Tray;
 use winiri_shell_core::providers::{Commander, Provider, Service};
 
 use crate::banner_guard::BannerSlot;
@@ -148,6 +149,7 @@ pub enum ProviderKind {
     Media,
     Brightness,
     Notifications,
+    Tray,
 }
 
 impl ProviderKind {
@@ -160,11 +162,11 @@ impl ProviderKind {
             Module::Bluetooth => Some(Self::Bluetooth),
             Module::Battery => Some(Self::Power),
             Module::Media => Some(Self::Media),
+            Module::Tray => Some(Self::Tray),
             Module::Workspaces
             | Module::Title
             | Module::KeyboardLayout
             | Module::Clock
-            | Module::Tray
             | Module::Power
             | Module::Unknown => None,
         }
@@ -228,6 +230,7 @@ pub struct Services {
     pub media: Entity<Feed<Media>>,
     pub brightness: Entity<Feed<Brightness>>,
     pub notifications: Entity<Feed<Notifications>>,
+    pub tray: Entity<Feed<Tray>>,
     store: Entity<Store>,
     /// What the open panel needs on top of the config.
     panel_needs: Needs,
@@ -260,7 +263,9 @@ impl Services {
             s.media.clone(),
             s.brightness.clone(),
         );
+        let tray = s.tray.clone();
         vec![
+            cx.observe(&tray, |_, _, cx| cx.notify()),
             cx.observe(&power, |_, _, cx| cx.notify()),
             cx.observe(&audio, |_, _, cx| cx.notify()),
             cx.observe(&network, |_, _, cx| cx.notify()),
@@ -282,6 +287,7 @@ pub fn init(cx: &mut App, store: &Entity<Store>, banners: BannerSlot) {
         media: cx.new(|_| Feed::new()),
         brightness: cx.new(|_| Feed::new()),
         notifications: cx.new(|_| Feed::new()),
+        tray: cx.new(|_| Feed::new()),
         store: store.clone(),
         panel_needs: Needs::default(),
         awaiting_config: true,
@@ -336,6 +342,7 @@ fn sync(cx: &mut App) {
         needs.wants(ProviderKind::Notifications),
         cx,
     );
+    want(&s.tray, needs.wants(ProviderKind::Tray), cx);
 }
 
 fn clone_handles(s: &Services) -> Services {
@@ -348,6 +355,7 @@ fn clone_handles(s: &Services) -> Services {
         media: s.media.clone(),
         brightness: s.brightness.clone(),
         notifications: s.notifications.clone(),
+        tray: s.tray.clone(),
         store: s.store.clone(),
         panel_needs: s.panel_needs,
         awaiting_config: s.awaiting_config,
@@ -422,6 +430,7 @@ mod tests {
             ProviderKind::Bluetooth,
             ProviderKind::Power,
             ProviderKind::Media,
+            ProviderKind::Tray,
         ] {
             assert!(n.wants(kind), "{kind:?}");
         }
@@ -480,7 +489,6 @@ mod tests {
             Module::Title,
             Module::KeyboardLayout,
             Module::Clock,
-            Module::Tray,
             Module::Unknown,
         ] {
             assert_eq!(ProviderKind::for_module(m), None, "{m:?}");

@@ -139,6 +139,12 @@ impl Drop for Cleanup {
 }
 
 fn main() -> ExitCode {
+    // The tray helper (`providers::tray`), started by the bar's tray provider:
+    // no single-instance claim, no log file, no bar.
+    if std::env::args().nth(1).as_deref() == Some(winiri_shell_core::providers::tray::HOST_ARG) {
+        init_tracing(false);
+        return winiri_shell_core::providers::tray::run_host();
+    }
     let args = match Args::parse(std::env::args().skip(1)) {
         Ok(args) => args,
         Err(e) => {

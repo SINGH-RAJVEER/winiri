@@ -206,7 +206,7 @@ pub fn launch(id: &str) -> anyhow::Result<()> {
 
 /// An icon: `width * height` pixels, BGRA, straight (not premultiplied)
 /// alpha, top row first.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Icon {
     pub width: u32,
     pub height: u32,

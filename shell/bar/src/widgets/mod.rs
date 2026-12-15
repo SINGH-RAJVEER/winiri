@@ -9,6 +9,7 @@ pub mod brightness;
 pub mod media;
 pub mod network;
 pub mod power_menu;
+pub mod tray;
 pub mod volume;
 
 use gpui::{div, prelude::*, relative, Div, Hsla};
