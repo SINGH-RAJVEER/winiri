@@ -1,18 +1,17 @@
-//! Event-driven floating layer, without HWND_TOP/TOPMOST requests to foreign threads.
-//!
-//! A tile can raise itself *after* its foreground report. Repair actual inversions
-//! on REORDER as well as layout/focus, by lowering the offender below a normal-band
-//! float. Even a late asynchronous completion cannot put a float over another app.
+//! Keep visible managed floats above the normal z-order band of tiles.
+//! Repairs only lower windows, so they work even while another app has focus
+//! and a delayed request cannot promote a float above that app.
 
 use std::collections::{HashMap, HashSet};
 
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetWindow, GetWindowLongPtrW, IsIconic, IsWindowVisible, SetWindowPos, GWL_EXSTYLE,
-    GW_HWNDPREV, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WS_EX_TOPMOST,
+    GetTopWindow, GetWindow, GetWindowLongPtrW, IsIconic, IsWindowVisible, SetWindowPos,
+    GWL_EXSTYLE, GW_HWNDNEXT, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER,
+    SWP_NOSIZE, WS_EX_TOPMOST,
 };
 
-use super::{query_foreground, TilingEngine};
+use super::TilingEngine;
 use crate::utils::{OutputId, WindowId};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,43 +20,36 @@ struct StackRepair {
     after: WindowId,
 }
 
-/// `floats` is MRU first, `above[i]` contains the relevant windows above floats[i]
-/// (nearest first). Missing/hidden/minimized/other-workspace HWNDs are excluded by
-/// the caller. Only actual inversions produce requests; a satisfied stack is inert.
-fn stack_repairs(
-    floats: &[WindowId],
-    above: &HashMap<WindowId, Vec<WindowId>>,
-    tiles: &HashSet<WindowId>,
+/// Each output supplies its floats in MRU order. Windows ranks the desktop as
+/// one stack, so every tile goes below the lowest actual float across outputs.
+fn stack_repairs<'a>(
+    float_groups: impl IntoIterator<Item = &'a [WindowId]>,
+    tiles: &[WindowId],
+    order: &HashMap<WindowId, usize>,
 ) -> Vec<StackRepair> {
     let mut repairs = Vec::new();
-    // Lower an older float that overtook its newer neighbour. Relative HWND anchors
-    // converge even when different UI threads consume the requests in any order.
-    for pair in floats.windows(2) {
-        if above.get(&pair[0]).is_some_and(|a| a.contains(&pair[1])) {
-            repairs.push(StackRepair {
-                window: pair[1],
-                after: pair[0],
-            });
-        }
-    }
-    // The lowest *actual* float is the safe anchor, including while the MRU repair
-    // is in flight. A hung float does not prevent responsive tiles moving below it.
-    let lowest = floats.iter().max_by_key(|f| {
-        above
-            .get(f)
-            .map_or(0, |a| a.iter().filter(|w| floats.contains(w)).count())
-    });
-    if let Some(&lowest) = lowest {
-        if let Some(windows) = above.get(&lowest) {
-            for &window in windows {
-                if tiles.contains(&window) {
-                    repairs.push(StackRepair {
-                        window,
-                        after: lowest,
-                    });
+    let mut lowest = None;
+    for floats in float_groups {
+        let mut previous = None;
+        for &window in floats {
+            let Some(&rank) = order.get(&window) else {
+                continue;
+            };
+            if let Some((after, previous_rank)) = previous {
+                if rank < previous_rank {
+                    repairs.push(StackRepair { window, after });
                 }
             }
+            previous = Some((window, rank));
+            if lowest.is_none_or(|(_, lowest_rank)| rank > lowest_rank) {
+                lowest = Some((window, rank));
+            }
         }
+    }
+    if let Some((after, rank)) = lowest {
+        repairs.extend(tiles.iter().filter_map(|&window| {
+            (order.get(&window)? < &rank).then_some(StackRepair { window, after })
+        }));
     }
     repairs
 }
@@ -66,115 +58,97 @@ fn hwnd(window: WindowId) -> HWND {
     HWND(window.as_isize() as *mut std::ffi::c_void)
 }
 
-fn visible(window: WindowId) -> bool {
-    unsafe { IsWindowVisible(hwnd(window)).as_bool() && !IsIconic(hwnd(window)).as_bool() }
+fn can_restack(window: WindowId) -> bool {
+    let hwnd = hwnd(window);
+    unsafe {
+        IsWindowVisible(hwnd).as_bool()
+            && !IsIconic(hwnd).as_bool()
+            && GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST.0 as isize == 0
+            && !crate::backend::cloak::is_cloaked(window.as_isize())
+    }
 }
 
-fn normal_band(window: WindowId) -> bool {
-    unsafe { GetWindowLongPtrW(hwnd(window), GWL_EXSTYLE) & WS_EX_TOPMOST.0 as isize == 0 }
+fn native_order(windows: &HashSet<WindowId>) -> HashMap<WindowId, usize> {
+    let mut order = HashMap::new();
+    let mut seen = HashSet::new();
+    let mut next = unsafe { GetTopWindow(HWND::default()) };
+    // USER can change the stack during the walk. Bound it and break on cycles.
+    for rank in 0..4096 {
+        let Ok(current) = next else { break };
+        let window = WindowId::new(current.0 as isize);
+        if current.0.is_null() || !seen.insert(window) {
+            break;
+        }
+        if windows.contains(&window) {
+            order.insert(window, rank);
+            if order.len() == windows.len() {
+                break;
+            }
+        }
+        next = unsafe { GetWindow(current, GW_HWNDNEXT) };
+    }
+    order
 }
 
 impl TilingEngine {
-    /// REORDER is a native-stack notification, not a focus/layout/IPC-state change.
+    /// Repair native stacking without activating any window or changing layout.
     pub fn reconcile_float_z_order(&self) {
-        let outputs: HashSet<_> = self.float_homes.values().map(|h| h.output).collect();
-        for output in outputs {
-            self.raise_floats(output);
-        }
-    }
-
-    /// Do not react to old queued foreground reports after the user switched away.
-    fn float_stack_has_foreground(&self) -> bool {
-        let Some(fg) = query_foreground().filter(|fg| !fg.ignorable) else {
-            return false;
-        };
-        for window in [WindowId::new(fg.hwnd), WindowId::new(fg.root_owner)] {
-            let location = if let Some(home) = self.float_homes.get(&window) {
-                Some((home.output, home.workspace))
-            } else {
-                self.locate_window(window)
-                    .map(|(output, ws, _)| (output, ws))
-            };
-            if let Some((output, workspace)) = location {
-                if self
-                    .monitors
-                    .get(&output)
-                    .is_some_and(|m| m.active_workspace == workspace)
-                    && !self.minimized.contains_key(&window)
-                    && visible(window)
-                {
-                    return true;
-                }
+        let mut floats: HashMap<OutputId, Vec<WindowId>> = HashMap::new();
+        for (&window, home) in &self.float_homes {
+            let shown_on_output = self.monitors.get(&home.output).is_some_and(|monitor| {
+                home.workspace == monitor.active_workspace || self.sticky_windows.contains(&window)
+            });
+            if shown_on_output
+                && !self.minimized.contains_key(&window)
+                && !self.fullscreen_windows.contains(&window)
+                && can_restack(window)
+            {
+                floats.entry(home.output).or_default().push(window);
             }
         }
-        false
-    }
-
-    /// Keep workspace floats above tiles without activating anything or raising a
-    /// foreign-thread float to HWND_TOP. All submissions remain asynchronous, even
-    /// for apparently responsive windows: a responsiveness check would have a race.
-    pub(super) fn raise_floats(&self, output_id: OutputId) {
-        let Some(monitor) = self.monitors.get(&output_id) else {
-            return;
-        };
-        let mut floats: Vec<_> = self
-            .float_homes
-            .iter()
-            .filter(|(wid, home)| {
-                home.output == output_id
-                    && home.workspace == monitor.active_workspace
-                    && !self.fullscreen_windows.contains(*wid)
-                    && !self.minimized.contains_key(*wid)
-                    && visible(**wid)
-                    && normal_band(**wid)
-                    && !crate::backend::cloak::is_cloaked(wid.as_isize())
-            })
-            .map(|(wid, home)| (home.seq, *wid))
-            .collect();
-        if floats.is_empty() || !self.float_stack_has_foreground() {
+        if floats.is_empty() {
             return;
         }
-        floats.sort_by_key(|(seq, wid)| (std::cmp::Reverse(*seq), wid.as_isize()));
-        let floats: Vec<_> = floats.into_iter().map(|(_, wid)| wid).collect();
-        let tiles: HashSet<_> = monitor
-            .workspace()
-            .into_iter()
+        for group in floats.values_mut() {
+            group.sort_by_key(|window| {
+                (
+                    std::cmp::Reverse(self.float_homes[window].seq),
+                    window.as_isize(),
+                )
+            });
+        }
+
+        let tiles: HashSet<_> = self
+            .monitors
+            .values()
+            .filter_map(|monitor| monitor.workspace())
             .flat_map(|ws| &ws.columns)
             .flat_map(|col| &col.tiles)
-            .map(|t| t.window_id)
-            .filter(|wid| {
-                visible(*wid)
-                    && !self.minimized.contains_key(wid)
-                    && self.applied_state.get(wid).is_some_and(|s| s.visible)
+            .map(|tile| tile.window_id)
+            .chain(self.sticky_windows.iter().copied())
+            .filter(|window| {
+                !self.float_homes.contains_key(window)
+                    && !self.minimized.contains_key(window)
+                    && can_restack(*window)
             })
             .collect();
-        let mut above = HashMap::new();
-        for &float in &floats {
-            let mut windows = Vec::new();
-            let mut seen = HashSet::new();
-            let mut current = hwnd(float);
-            // GetWindow reads USER's z-order; no messages to (possibly hung) apps.
-            // A bound and cycle check also make concurrent destruction/reordering safe.
-            for _ in 0..4096 {
-                let Ok(prev) = (unsafe { GetWindow(current, GW_HWNDPREV) }) else {
-                    break;
-                };
-                let window = WindowId::new(prev.0 as isize);
-                if prev.0.is_null() || !seen.insert(window) {
-                    break;
-                }
-                if tiles.contains(&window) || floats.contains(&window) {
-                    windows.push(window);
-                }
-                current = prev;
-            }
-            above.insert(float, windows);
-        }
-        for repair in stack_repairs(&floats, &above, &tiles) {
-            // Recheck anchors before submission; never insert after a topmost HWND.
-            // No global TOP request is queued, so switching to an unrelated application
-            // while the target thread is slow cannot make a float cover that application.
-            if !visible(repair.window) || !visible(repair.after) || !normal_band(repair.after) {
+        let windows = tiles
+            .iter()
+            .chain(floats.values().flatten())
+            .copied()
+            .collect();
+        let order = native_order(&windows);
+        // Submit bottom-to-top so tiles keep their relative order when the
+        // requests are processed in submission order.
+        let mut tiles: Vec<_> = tiles
+            .into_iter()
+            .filter(|window| order.contains_key(window))
+            .collect();
+        tiles.sort_by_key(|window| std::cmp::Reverse(order[window]));
+        for repair in stack_repairs(floats.values().map(Vec::as_slice), &tiles, &order) {
+            // Recheck both windows to preserve explicit topmost state and avoid
+            // using a hidden or minimized window as the anchor.
+            if !can_restack(repair.window) || !can_restack(repair.after) {
                 continue;
             }
             tracing::debug!(
@@ -190,7 +164,11 @@ impl TilingEngine {
                     0,
                     0,
                     0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
+                    SWP_NOMOVE
+                        | SWP_NOSIZE
+                        | SWP_NOACTIVATE
+                        | SWP_NOOWNERZORDER
+                        | SWP_ASYNCWINDOWPOS,
                 );
             }
         }
@@ -202,25 +180,17 @@ mod tests {
     use super::*;
 
     fn plan(floats: &[isize], tiles: &[isize], order: &[isize]) -> Vec<StackRepair> {
-        let floats: Vec<_> = floats.iter().copied().map(WindowId::new).collect();
-        let above = floats
+        plan_outputs(&[floats], tiles, order)
+    }
+
+    fn plan_outputs(outputs: &[&[isize]], tiles: &[isize], order: &[isize]) -> Vec<StackRepair> {
+        let floats: Vec<Vec<_>> = outputs
             .iter()
-            .map(|&f| {
-                let end = order.iter().position(|&w| w == f.as_isize()).unwrap();
-                let windows = order[..end]
-                    .iter()
-                    .rev()
-                    .copied()
-                    .map(WindowId::new)
-                    .collect();
-                (f, windows)
-            })
+            .map(|group| group.iter().copied().map(WindowId::new).collect())
             .collect();
-        stack_repairs(
-            &floats,
-            &above,
-            &tiles.iter().copied().map(WindowId::new).collect(),
-        )
+        let tiles: Vec<_> = tiles.iter().copied().map(WindowId::new).collect();
+        let order: HashMap<_, _> = order.iter().copied().map(WindowId::new).zip(0..).collect();
+        stack_repairs(floats.iter().map(Vec::as_slice), &tiles, &order)
     }
     fn movement(window: isize, after: isize) -> StackRepair {
         StackRepair {
@@ -269,6 +239,19 @@ mod tests {
     fn unrelated_and_excluded_workspace_windows_are_never_moved() {
         assert_eq!(plan(&[1], &[3], &[99, 7, 3, 1]), vec![movement(3, 1)]);
     }
+    #[test]
+    fn tiles_go_below_floats_on_every_output_even_under_an_unmanaged_window() {
+        assert_eq!(
+            plan_outputs(&[&[1, 2], &[3, 4]], &[5], &[90, 3, 4, 5, 1, 2]),
+            vec![movement(5, 2)]
+        );
+    }
+
+    #[test]
+    fn a_float_missing_from_the_native_snapshot_does_not_anchor_repairs() {
+        assert_eq!(plan(&[1, 2], &[3], &[3, 1]), vec![movement(3, 1)]);
+    }
+
     #[test]
     fn repaired_stack_produces_no_feedback_requests() {
         let mut order = vec![3, 1, 2, 4];

@@ -165,14 +165,14 @@ window-rule { match title="^lane-z-float"; open-floating true; }
             $zResult['h45_settled_stack_does_not_restack'] = (SameList $zRest0 $zRest1)
 
             # A real unmanaged tool takes focus. Cause a tile/float inversion BELOW it:
-            # winiri must not promote the floats over that application's window.
+            # The floats must recover above the tile while the tool stays above them.
             $zTool = [TestForms]::OpenTool(('lane-z-unmanaged-'+$zRun))
             [LT]::SwitchToThisWindow($zTool,$true)
             $zExternalFocused = WaitForeground $zTool 500 3000
             [LaneZ]::RaiseLater($zTile,$zTool,$zUpper,$zLower)
             Start-Sleep -Milliseconds 1300
             $zExternalState = @([LaneZ]::State($zTile))
-            $zResult['h45_unmanaged_foreground_not_covered'] = $zExternalFocused -and ($zExternalState[1] -gt $zRaised[1]) -and ($zExternalState[2] -gt $zRaised[2]) -and ([LT]::GetForegroundWindow() -eq $zTool) -and [LaneZ]::Above($zTool,$zUpper) -and [LaneZ]::Above($zTool,$zLower)
+            $zResult['h45_unmanaged_foreground_not_covered'] = $zExternalFocused -and ($zExternalState[1] -gt $zRaised[1]) -and ($zExternalState[2] -gt $zRaised[2]) -and ([LT]::GetForegroundWindow() -eq $zTool) -and [LaneZ]::Above($zTool,$zUpper) -and [LaneZ]::Above($zTool,$zLower) -and [LaneZ]::Above($zUpper,$zTile) -and [LaneZ]::Above($zLower,$zTile)
             $zResult['h45_floats_never_topmost'] = $zResult['h45_floats_never_topmost'] -and -not ([LaneZ]::Topmost($zUpper) -or [LaneZ]::Topmost($zLower))
             Shot ('h45-'+$zRun+'-unmanaged')
             [TestForms]::CloseForm($zTool); $zTool = [IntPtr]::Zero
