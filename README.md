@@ -107,7 +107,7 @@ The default Mod key is **Win**, and you can remap shortcuts in your config. Pres
 
 ## Configuration
 
-winiri reads [KDL](https://kdl.dev), the config syntax niri uses. This is a trimmed copy of [`examples/minimal.kdl`](examples/minimal.kdl):
+winiri reads [KDL](https://kdl.dev), the config syntax niri uses. A short config looks like this:
 
 ```kdl
 version "1.0"
@@ -140,7 +140,7 @@ animations {
 }
 ```
 
-Add your own binds to the same `binds` block. A bind on the same keys as a built-in wins. [`examples/cheatsheet.kdl`](examples/cheatsheet.kdl) binds every action to a memorable chord, which is a good way to learn the keymap. A mistake in the file is reported with its line and column, and the last good config stays in use. For every option, see [docs/DOCUMENTATION.md](docs/DOCUMENTATION.md) (section 4).
+Add your own binds to the same `binds` block. A bind on the same keys as a built-in wins. A mistake in the file is reported with its line and column, and the last good config stays in use. For every option, see [docs/DOCUMENTATION.md](docs/DOCUMENTATION.md) (section 4).
 
 ## Unified XY grid (opt-in winiri extension)
 
