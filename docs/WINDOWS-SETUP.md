@@ -53,6 +53,13 @@ Unknown or modified shortcuts and setup metadata also stop replacement. A
 registered installation must be repaired at its existing location; uninstall it
 before changing directories.
 
+**Updates.** An installed Winiri checks GitHub for a new release once a day and offers it
+from the tray icon's menu (**Install update**). It downloads this setup program, checks its
+checksum, closes, and runs setup silently with one administrator prompt, then starts again. In
+Settings, **Install updates automatically** (or `updates { install-automatically true }` in the
+configuration) does that as soon as a release is found. See `updates {}` in
+[the documentation](DOCUMENTATION.md).
+
 **Repair:** use Winiri's Modify action in Installed Apps, or rerun the retained
 `WiniriSetup.exe` in the recovery folder. Repair restores missing package files and
 refuses to replace modified files whose bytes no longer match the installation

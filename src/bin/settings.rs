@@ -88,6 +88,11 @@ fn wide(value: &str) -> Vec<u16> {
 }
 
 fn main() {
+    // The update helper: a copy of this program that the manager starts to run setup.
+    let raw: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    if raw.len() == 3 && raw[1] == winiri::update::apply::ARG {
+        std::process::exit(winiri::update::apply::run(std::path::Path::new(&raw[2])));
+    }
     let args = match Args::try_parse() {
         Ok(args) => args,
         Err(error) => {

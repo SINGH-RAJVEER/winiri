@@ -199,6 +199,12 @@ shell {
 
 screenshot-path "~/Pictures/Screenshots/%Y-%m-%d %H-%M-%S.png"
 
+// Winiri looks for a new release once a day and says when there is one.
+updates {
+    check-automatically true
+    install-automatically false   // true: install it right away (Windows asks for permission once)
+}
+
 window-rule {
     geometry-corner-radius 0
     clip-to-geometry true

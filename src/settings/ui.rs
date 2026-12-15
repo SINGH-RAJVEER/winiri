@@ -98,6 +98,7 @@ const GUIDE_FULL: usize = 132;
 /// The guide's `[Mod] = [Ctrl] + [Alt]` keycaps beside a shortcuts heading.
 const MOD_LEGEND: usize = 133;
 const ALL_SHORTCUTS: usize = 143;
+const CHECK_UPDATES: usize = 144;
 const FIELD_BASE: usize = 200;
 /// Owner-drawn frame around the edit control whose id is added.
 const FRAME_BASE: usize = 1000;
@@ -144,6 +145,7 @@ const CHEVRON_DOWN: &str = "\u{E70D}";
 
 /// Settings grouped under headings, page by page (page, heading, field keys).
 const GROUPS: &[(usize, &str, &[&str])] = &[
+    (0, "Updates", &["updates_check", "updates_install"]),
     (1, "Spacing", &["inner_gaps", "outer_gaps"]),
     (
         1,
@@ -217,6 +219,7 @@ const DEPENDS_ON: &[(&str, &str)] = &[
     ("shell_center", "shell_on"),
     ("shell_right", "shell_on"),
     ("shell_replace_banners", "shell_notifications"),
+    ("updates_install", "updates_check"),
 ];
 
 /// How much taller a setting row gets when its name and hint wrap to
@@ -484,6 +487,7 @@ enum Work {
     Start,
     Stop(u32),
     Reload(u32),
+    CheckUpdates(u32),
 }
 struct Reply {
     status: String,
@@ -512,6 +516,7 @@ impl Worker {
                             Work::Start => controller::start(&config).await,
                             Work::Stop(pid) => controller::control(&config, pid, false).await,
                             Work::Reload(pid) => controller::control(&config, pid, true).await,
+                            Work::CheckUpdates(pid) => controller::check_for_updates(pid).await,
                         };
                         (
                             result.unwrap_or_else(|e| format!("{e:#}")),
@@ -2017,7 +2022,7 @@ impl App {
             .map(shortcut_guide::essentials)
             .unwrap_or_default();
         y += 34;
-        if rows.is_empty() {
+        y = if rows.is_empty() {
             let any = self.guide.as_ref().is_some_and(|g| !g.is_empty());
             self.note(
                 if any {
@@ -2027,9 +2032,15 @@ impl App {
                 },
                 y,
                 22,
-            )?;
+            )?
         } else {
-            self.guide_card(GUIDE_HOME, vec![Section { title: "", rows }], y)?;
+            self.guide_card(GUIDE_HOME, vec![Section { title: "", rows }], y)?
+        };
+        if self.document.is_some() {
+            y += 28;
+            let check = self.link_right("Check for updates now", CHECK_UPDATES, y - 4, 170)?;
+            let _ = EnableWindow(check, !self.busy && running && !self.offline);
+            self.grouped_fields(0, y)?;
         }
         if !self.startup_error.is_empty() || self.document.is_none() {
             self.status =
@@ -3882,6 +3893,11 @@ impl App {
                 SAVE => self.save()?,
                 REVERT => self.revert()?,
                 REFRESH => self.queue(Work::Refresh),
+                CHECK_UPDATES => {
+                    if let Some(id) = &self.snapshot.identity {
+                        self.queue(Work::CheckUpdates(id.pid));
+                    }
+                }
                 START => self.queue(Work::Start),
                 STOP => {
                     if let Some(id) = &self.snapshot.identity {

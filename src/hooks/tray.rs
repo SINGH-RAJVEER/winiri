@@ -25,6 +25,8 @@ const ID_TRAY_FOCUS_PREV: usize = 1006;
 const ID_TRAY_SCREENSHOT: usize = 1007;
 const ID_TRAY_CAPTURE_WINDOW: usize = 1008;
 const ID_TRAY_SETTINGS: usize = 1009;
+const ID_TRAY_CHECK_UPDATES: usize = 1010;
+const ID_TRAY_INSTALL_UPDATE: usize = 1011;
 
 /// Wakes whoever polls [`TrayIcon::try_recv_action`] (the daemon's main loop): a tray click is
 /// the only thing that puts an action in the channel, so the poller sleeps until this fires
@@ -340,6 +342,18 @@ impl TrayIcon {
                         ID_TRAY_QUIT => {
                             send_action(tx, TrayAction::Quit);
                         }
+                        // The updater has its own queue and works off this thread.
+                        ID_TRAY_CHECK_UPDATES => {
+                            if let Err(e) = crate::update::request(crate::update::Command::Check) {
+                                warn!("Check for updates: {e}");
+                            }
+                        }
+                        ID_TRAY_INSTALL_UPDATE => {
+                            if let Err(e) = crate::update::request(crate::update::Command::Install)
+                            {
+                                warn!("Install update: {e}");
+                            }
+                        }
                         _ => {}
                     }
                 }
@@ -416,6 +430,13 @@ impl TrayIcon {
             let reload_text: Vec<u16> = "Reload config\0".encode_utf16().collect();
             let open_dir_text: Vec<u16> = "Open config folder\0".encode_utf16().collect();
             let about_text: Vec<u16> = "About Winiri\0".encode_utf16().collect();
+            let check_updates_text: Vec<u16> = "Check for updates\0".encode_utf16().collect();
+            // Offered once a check has found a newer release.
+            let install_update_text: Option<Vec<u16>> = crate::update::available().map(|version| {
+                format!("Install update (Winiri {version})\0")
+                    .encode_utf16()
+                    .collect()
+            });
             let quit_text: Vec<u16> = "Quit Winiri\0".encode_utf16().collect();
 
             let settings_text: Vec<u16> = "Settings\0".encode_utf16().collect();
@@ -472,6 +493,22 @@ impl TrayIcon {
             )
             .ok();
             AppendMenuW(hmenu, MF_SEPARATOR, 0, PCWSTR::null()).ok();
+            if let Some(text) = &install_update_text {
+                AppendMenuW(
+                    hmenu,
+                    MF_STRING,
+                    ID_TRAY_INSTALL_UPDATE,
+                    PCWSTR(text.as_ptr()),
+                )
+                .ok();
+            }
+            AppendMenuW(
+                hmenu,
+                MF_STRING,
+                ID_TRAY_CHECK_UPDATES,
+                PCWSTR(check_updates_text.as_ptr()),
+            )
+            .ok();
             AppendMenuW(hmenu, MF_STRING, ID_TRAY_ABOUT, PCWSTR(about_text.as_ptr())).ok();
             AppendMenuW(hmenu, MF_STRING, ID_TRAY_QUIT, PCWSTR(quit_text.as_ptr())).ok();
 

@@ -121,6 +121,20 @@ pub async fn request(message: &IpcMessage, expected_pid: Option<u32>) -> Result<
     .await
 }
 
+/// Ask the running manager to look for a new release; it answers in a notification.
+pub async fn check_for_updates(pid: u32) -> Result<String> {
+    request(
+        &IpcMessage::RunAction {
+            name: "check-for-updates".into(),
+            args: Vec::new(),
+            quoted: Vec::new(),
+        },
+        Some(pid),
+    )
+    .await?;
+    Ok("Winiri is checking for updates and will say what it finds in a notification.".into())
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct RuntimeSnapshot {
     pub identity: Option<RuntimeIdentity>,

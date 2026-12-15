@@ -41,6 +41,10 @@ pub enum SystemAction {
     ToggleWindowsSearch,
     ToggleStartMenu,
     Volume(VolumeAction),
+    /// `check-for-updates` (winiri extension): look for a new release now and say what was found.
+    CheckForUpdates,
+    /// `install-update` (winiri extension): install a newer release now, if there is one.
+    InstallUpdate,
 }
 
 pub fn parse(name: &str, args: &[String]) -> Option<Option<SystemAction>> {
@@ -108,6 +112,8 @@ pub fn parse(name: &str, args: &[String]) -> Option<Option<SystemAction>> {
         "toggle-windows-search" => None,
         "toggle-start-menu" if args.is_empty() => Some(ToggleStartMenu),
         "toggle-start-menu" => None,
+        "check-for-updates" => args.is_empty().then_some(CheckForUpdates),
+        "install-update" => args.is_empty().then_some(InstallUpdate),
         "volume-up" | "volume-down" | "toggle-volume-mute" => {
             args.is_empty().then_some(Volume(match name {
                 "volume-up" => VolumeAction::Up,
@@ -139,6 +145,8 @@ pub fn wire_args(
         "ToggleTouchpad" => ("toggle-touchpad", &[]),
         "ToggleWindowsSearch" => ("toggle-windows-search", &[]),
         "ToggleStartMenu" => ("toggle-start-menu", &[]),
+        "CheckForUpdates" => ("check-for-updates", &[]),
+        "InstallUpdate" => ("install-update", &[]),
         "VolumeUp" => ("volume-up", &[]),
         "VolumeDown" => ("volume-down", &[]),
         "ToggleVolumeMute" => ("toggle-volume-mute", &[]),
@@ -403,6 +411,8 @@ pub(crate) fn execute(
             super::windows_start::toggle()
         }
         SystemAction::Volume(action) => super::volume::request(*action),
+        SystemAction::CheckForUpdates => crate::update::request(crate::update::Command::Check),
+        SystemAction::InstallUpdate => crate::update::request(crate::update::Command::Install),
         SystemAction::Quit { .. } => Err("quit requires the shutdown sender".into()),
     }
 }

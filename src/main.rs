@@ -410,6 +410,7 @@ async fn run(args: Args) -> Result<()> {
     // overlays follow the rules before any of them exists.
     winiri::a11y::set_enabled(config.accessibility);
     winiri::window::block_out::install(&config.layer_rules, &config.window_rules);
+    winiri::update::configure(&config.updates);
 
     // Start config file watcher for live-reload support. The watcher publishes the result of
     // each reload (the new `Config`, or what is wrong with the file) on the broadcast channel
@@ -639,6 +640,20 @@ async fn run(args: Args) -> Result<()> {
 
     // System integration (tray icon, autostart, spawner)
     let mut system = SystemIntegration::new(backend.handle()).await;
+
+    // Update checks (`updates { }`).  An install quits the manager through this channel once
+    // the helper that runs setup has started.  The scripted harness (`--no-autostart`) never
+    // checks.
+    let (update_quit_tx, mut update_quit_rx) = tokio::sync::mpsc::unbounded_channel::<()>();
+    // The sender stays alive here too, so the receiver never reports a closed channel.
+    let _update_quit_keep = update_quit_tx.clone();
+    if !args.no_autostart {
+        let own_args = std::env::args_os()
+            .skip(1)
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        winiri::update::start(update_quit_tx, own_args);
+    }
 
     // Log autostart registration status at startup
     {
@@ -1144,6 +1159,11 @@ async fn run(args: Args) -> Result<()> {
                 break 'main;
             }
 
+            Some(()) = update_quit_rx.recv() => {
+                info!("Shutting down to install an update...");
+                break 'main;
+            }
+
             _ = &mut ctrl_c => {
                 info!("Shutting down (Ctrl+C)...");
                 break 'main;
@@ -1422,6 +1442,7 @@ fn balloon_text(text: &str) -> String {
 fn configure_a11y_and_block_out(config: &Config) {
     winiri::a11y::set_enabled(config.accessibility);
     winiri::window::block_out::install(&config.layer_rules, &config.window_rules);
+    winiri::update::configure(&config.updates);
 }
 
 /// Publish only good configs. Spawns use child-only environment snapshots;

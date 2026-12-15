@@ -39,6 +39,28 @@ pub struct Config {
     /// `shell { }`: whether winiri runs winiri-shell, and the options it forwards to the shell over
     /// IPC (`shell_config_changed`).  Off without the section.
     pub shell: super::shell_config::ShellConfig,
+    /// `updates { }` (winiri extension): whether Winiri looks for new releases, and whether it
+    /// installs them on its own.
+    pub updates: UpdatesConfig,
+}
+
+/// `updates { check-automatically; install-automatically }`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UpdatesConfig {
+    /// Look for a new release on GitHub once a day and say when there is one. On by default.
+    pub check_automatically: bool,
+    /// Download and install a new release as soon as it is found (Windows asks for
+    /// administrator rights once). Off by default; needs `check-automatically`.
+    pub install_automatically: bool,
+}
+
+impl Default for UpdatesConfig {
+    fn default() -> Self {
+        Self {
+            check_automatically: true,
+            install_automatically: false,
+        }
+    }
 }
 
 /// niri's `debug {}` section. Only `strict-new-window-focus-policy` has a Windows counterpart;
@@ -92,6 +114,7 @@ impl Default for Config {
             accessibility: true,
             debug: DebugConfig::default(),
             shell: super::shell_config::ShellConfig::default(),
+            updates: UpdatesConfig::default(),
         }
     }
 }
