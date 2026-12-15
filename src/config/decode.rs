@@ -175,6 +175,7 @@ fn run(text: &str, file: &str, base_dir: Option<&Path>, root: Option<PathBuf>) -
         source: String::new(),
         include_trace: Vec::new(),
         bind_groups: Vec::new(),
+        animations_seen: false,
     };
     if let Some(root) = root {
         decoder.stack.push(root);
@@ -630,6 +631,10 @@ struct Decoder {
     source: String,
     include_trace: Vec<super::diagnostics::SourceLabel>,
     bind_groups: Vec<Vec<LocatedBind>>,
+    /// An `animations` block was already decoded: only the first one turns animations
+    /// on by being there; later ones (Settings appends changed values as their own
+    /// block) leave an earlier `off` alone.
+    animations_seen: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

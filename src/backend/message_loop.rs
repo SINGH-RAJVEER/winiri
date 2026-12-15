@@ -869,6 +869,8 @@ impl MessageLoop {
         unsafe {
             let mut msg = windows::Win32::UI::WindowsAndMessaging::MSG::default();
             while *running.lock() {
+                // Work queued while a modal loop ran on this thread lost its wake.
+                crate::input::dispatch::rewake_if_pending();
                 let ret = GetMessageW(&mut msg, None, 0, 0);
                 if ret.0 == 0 || ret.0 == -1 {
                     break;
@@ -1685,6 +1687,19 @@ pub(crate) fn perform_action_on(
             }
         }
         Action::ScreenshotScreen => take_screenshot(),
+        Action::Capture(options) if options.window => {
+            // The target is fixed now, while it is still the one the user meant; the
+            // capture itself runs off this thread (see `off_input_thread`).
+            let mut options = options.clone();
+            if options.id.is_none() {
+                options.id = Some(unsafe { GetForegroundWindow().0 as isize });
+            }
+            off_input_thread(move || {
+                if let Err(error) = options.run() {
+                    warn!("Screenshot failed: {error:#}");
+                }
+            });
+        }
         Action::Capture(options) => {
             if let Err(error) = options.run() {
                 warn!("Screenshot failed: {error:#}");
@@ -2028,9 +2043,24 @@ fn take_window_screenshot() {
         warn!("WindowScreenshot: no foreground window to capture");
         return;
     }
-    match crate::hooks::capture_focused_window_to_pictures(hwnd) {
-        Ok(path) => info!("Window screenshot saved to {}", path),
-        Err(e) => warn!("Window screenshot failed: {}", e),
+    off_input_thread(
+        move || match crate::hooks::capture_focused_window_to_pictures(hwnd) {
+            Ok(path) => info!("Window screenshot saved to {}", path),
+            Err(e) => warn!("Window screenshot failed: {}", e),
+        },
+    );
+}
+
+/// Run a window capture on its own thread. Capturing a window can fall back to
+/// `PrintWindow`, which waits for the target application to paint; a hung app would
+/// block this thread, which also runs the low-level keyboard hook, and Windows
+/// silently removes a hook that stops answering in time.
+fn off_input_thread(work: impl FnOnce() + Send + 'static) {
+    if let Err(error) = std::thread::Builder::new()
+        .name("window-capture".into())
+        .spawn(work)
+    {
+        warn!("Could not start the capture thread: {error}");
     }
 }
 

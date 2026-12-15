@@ -482,23 +482,23 @@ impl IpcServer {
                     }
                 }
                 Err(e) => {
-                    retry_count += 1;
-                    warn!(
-                        "Failed to create named pipe (attempt {}/{}): {}",
-                        retry_count, MAX_CREATE_RETRIES, e
-                    );
-                    if retry_count >= MAX_CREATE_RETRIES {
+                    // The pipe has been served before, so this is a passing shortage
+                    // (instances or memory), not another winiri. Giving up would leave
+                    // the daemon running with no way for the CLI or the bar to reach it.
+                    retry_count = retry_count.saturating_add(1);
+                    if retry_count == MAX_CREATE_RETRIES {
                         error!(
-                            "IPC pipe creation failed {} times — giving up.",
-                            MAX_CREATE_RETRIES
+                            "IPC pipe creation failed {} times in a row; still retrying: {}",
+                            retry_count, e
                         );
-                        return Err(anyhow::anyhow!(
-                            "Cannot create IPC pipe after {} attempts: {}",
-                            MAX_CREATE_RETRIES,
-                            e
-                        ));
+                    } else {
+                        warn!(
+                            "Failed to create named pipe (attempt {}): {}",
+                            retry_count, e
+                        );
                     }
-                    tokio::time::sleep(tokio::time::Duration::from_secs(1)).await;
+                    let backoff = 1u64 << retry_count.min(5);
+                    tokio::time::sleep(tokio::time::Duration::from_secs(backoff.min(30))).await;
                     continue;
                 }
             };

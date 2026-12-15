@@ -188,6 +188,7 @@ mod tests {
             source: String::new(),
             include_trace: Vec::new(),
             bind_groups: Vec::new(),
+            animations_seen: false,
         }
     }
 

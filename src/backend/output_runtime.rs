@@ -43,13 +43,22 @@ pub fn sync(config: &Config, handle: &BackendHandle, engine: &mut TilingEngine) 
     let monitors = handle.get_monitors();
     let matcher = super::outputs::OutputMatcher::snapshot();
     engine.set_output_identities(matcher.identities.clone());
+    let disabled = |monitor: &&super::MonitorInfo| {
+        matcher
+            .matching_config(config, monitor)
+            .is_some_and(|out| !out.enable)
+    };
+    // Windows refuses to detach the last active display, so `output "X" { off; }` on
+    // every connected monitor leaves them all on. Unregistering them anyway would leave
+    // the layout with no monitor at all; keep them while nothing else is enabled.
+    let keep_disabled = monitors.iter().all(|monitor| disabled(&monitor));
     let live: Vec<OutputId> = monitors
         .iter()
         .filter_map(|monitor| {
-            let setting = matcher.matching_config(config, monitor);
-            if setting.is_some_and(|out| !out.enable) {
+            if disabled(&monitor) && !keep_disabled {
                 return None;
             }
+            let setting = matcher.matching_config(config, monitor);
             let scale = super::outputs::effective_scale(setting, monitor);
             engine.sync_monitor_with_scale(monitor.id, monitor.bounds, monitor.work_area, scale);
             engine.set_output_name(monitor.id, &monitor.name);

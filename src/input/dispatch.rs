@@ -195,6 +195,22 @@ pub fn take() -> VecDeque<Work> {
     QUEUE.lock().take()
 }
 
+/// Post the wake again when work is waiting. A wake is only posted when the queue goes
+/// from empty to non-empty, and it is a thread message: a modal loop on the consumer
+/// thread (the tray menu, the screenshot overlay) dispatches and so drops it, after
+/// which no later push would wake the thread again. The consumer calls this each time
+/// round its loop; a duplicate wake finds the queue empty and does nothing.
+pub fn rewake_if_pending() {
+    let thread = THREAD.load(Ordering::Acquire);
+    if thread == 0 {
+        return;
+    }
+    let mut queue = QUEUE.lock();
+    if !queue.work.is_empty() {
+        wake(thread, &mut queue);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
