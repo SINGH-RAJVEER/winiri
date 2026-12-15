@@ -190,9 +190,7 @@ mod tests {
 
     #[test]
     fn adding_builtin_bindings_is_opt_in() {
-        let extended = parse_kdl_config("binds {
-    extend-defaults
-}").unwrap();
+        let extended = parse_kdl_config("binds {\n    extend-defaults\n}").unwrap();
         assert!(extended.binds.extend_defaults);
         assert!(!Config::default_config().binds.extend_defaults);
         let cfg = parse_kdl_config("binds { Mod+Q { close-window; } }").unwrap();
