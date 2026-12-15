@@ -107,7 +107,7 @@ explicit `/DIR=...`, keeping the build tool outside the application installation
 See the [portable-mode documentation](https://jrsoftware.org/ishelp/topic_technotes.htm).
 The compiler is a build dependency; it is never bundled with Winiri.
 The qualified compiler's download/signature evidence is recorded in
-`packaging/windows/inno-toolchain.json`.
+`packaging/inno-toolchain.json`.
 
 ## Isolated qualification
 

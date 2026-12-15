@@ -127,7 +127,7 @@ try {
         $powershell = (Get-Process -Id $PID).Path
         $defines += @('/DSigned=1', ('/Swiniri=$q' + $powershell + '$q -NoProfile -ExecutionPolicy Bypass -File $q' + $signScript + '$q $f'))
     }
-    $compilerArgs = @($defines + (Join-Path $repo 'packaging\windows\winiri.iss') | ForEach-Object { '"' + $_ + '"' })
+    $compilerArgs = @($defines + (Join-Path $repo 'packaging\winiri.iss') | ForEach-Object { '"' + $_ + '"' })
     $stdout = Join-Path $stage 'compiler.stdout'
     $stderr = Join-Path $stage 'compiler.stderr'
     $process = Start-Process -FilePath $Compiler -ArgumentList $compilerArgs -WindowStyle Hidden -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr

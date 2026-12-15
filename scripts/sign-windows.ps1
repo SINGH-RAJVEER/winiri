@@ -1,7 +1,7 @@
 # Authenticode-sign Windows files for a Winiri release.
 #
 # One entry point for every signing path: the release workflow, the installer's
-# SignTool hook (packaging/windows/winiri.iss) and local test builds.  The certificate
+# SignTool hook (packaging/winiri.iss) and local test builds.  The certificate
 # comes from the environment, so callers never pass secrets on a command line:
 #
 #   WINIRI_SIGNING_PFX_BASE64     base64 of a PFX (code-signing certificate and key)

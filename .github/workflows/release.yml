@@ -150,7 +150,7 @@ jobs:
 
       - name: Prepare pinned Inno Setup compiler
         run: |
-          $toolchain = Get-Content packaging/windows/inno-toolchain.json -Raw | ConvertFrom-Json
+          $toolchain = Get-Content packaging/inno-toolchain.json -Raw | ConvertFrom-Json
           $download = Join-Path $env:RUNNER_TEMP 'winiri-inno.exe'
           $compilerDir = Join-Path $env:RUNNER_TEMP 'winiri-inno'
           Invoke-WebRequest $toolchain.official_asset -OutFile $download

@@ -27,7 +27,7 @@ AppPublisher=Winiri contributors
 AppPublisherURL=https://github.com/SINGH-RAJVEER/winiri
 AppSupportURL=https://github.com/SINGH-RAJVEER/winiri/issues
 AppUpdatesURL=https://github.com/SINGH-RAJVEER/winiri/releases
-SetupIconFile=..\..\resources\winiri.ico
+SetupIconFile=..\resources\winiri.ico
 VersionInfoVersion={#ProductVersion}
 ; Per-machine (#2): a uiAccess winiri.exe only starts from a secure location such as
 ; Program Files, so Winiri is always installed for all users, with one UAC prompt here.
