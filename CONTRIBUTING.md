@@ -7,8 +7,7 @@ public project — expect rough edges and don't be surprised by big diffs.
 
 - `docs/SPEC.md` — full architecture
 - `docs/DOCUMENTATION.md` — module reference
-- `docs/PROGRESS.md` — implementation log
-- `docs/PARITY.md` — winiri vs niri, feature by feature
+- `docs/parity/README.md` — winiri vs niri, feature by feature
 - `docs/QUICKSTART.md` — 3-minute install + run
 - `docs/TROUBLESHOOTING.md` — common issues
 

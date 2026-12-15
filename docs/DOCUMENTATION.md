@@ -1588,7 +1588,6 @@ WM/winiri/
 │       └── rect.rs          # Point, Size, Rect
 ├── docs/
 │   ├── SPEC.md              # Full specification
-│   ├── PROGRESS.md          # Implementation progress
 │   └── DOCUMENTATION.md     # This file
 └── resources/               # Resources
 ```

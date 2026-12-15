@@ -470,8 +470,7 @@ fn make_tab_rectangles_hittable(surf: &mut Surface<'_>, spec: &DecorSpec, bounds
 ///
 /// It keeps no bitmap: `UpdateLayeredWindow` copies the pixels into the window's own
 /// surface before it returns, so the DIB lives for one paint only. A retained full-bounds
-/// DIB per decoration used to hold about one screen of ARGB pixels at rest (see
-/// docs/PERF-memory-notes.md), and was rarely reused: a focus change alters the ring and so
+/// DIB per decoration used to hold about one screen of ARGB pixels at rest, and was rarely reused: a focus change alters the ring and so
 /// the frame's size, which already forced a new bitmap.
 struct Overlay {
     hwnd: HWND,
