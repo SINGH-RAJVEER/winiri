@@ -4,8 +4,7 @@
 //!
 //! Resource rule ("pay only for what is shown"): a provider runs only while a
 //! bar zone names a module that needs it, the `osd { }` config wants its OSD
-//! ([`Needs::of`]), or an open panel needs it ([`set_panel_needs`]: the
-//! battery panel's brightness sliders). The store's notifications and panels
+//! ([`Needs::of`]), or an open panel needs it ([`set_panel_needs`]). The store's notifications and panels
 //! opening and closing re-check that; starting is
 //! `Provider::start` (a worker thread), stopping drops the `Provider` on a
 //! background thread, because its drop joins the worker.
@@ -209,6 +208,7 @@ impl Needs {
     }
 
     /// These needs plus `kind`.
+    #[cfg(test)]
     pub fn with(self, kind: ProviderKind) -> Self {
         Needs(self.0 | kind.bit())
     }

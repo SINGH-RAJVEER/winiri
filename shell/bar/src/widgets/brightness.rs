@@ -1,4 +1,4 @@
-//! Display brightness on the bar and in the display and battery panels.
+//! Display brightness on the bar and in its panel.
 
 use gpui::{div, prelude::*, AnyElement, App, SharedString};
 use winiri_shell_core::providers::brightness::{BrightnessCommand, BrightnessState};
@@ -67,7 +67,7 @@ pub fn panel_body(
 }
 
 /// One brightness slider per display, the built-in one first.
-pub(super) fn brightness_rows(
+fn brightness_rows(
     theme: &Theme,
     brightness: &BrightnessState,
     controls: &mut ControlCounter<'_>,

@@ -48,7 +48,7 @@ use crate::components::{control, Controls};
 use crate::icons;
 use crate::monitors::{self, Rect};
 use crate::popup::{self, Role};
-use crate::services::{self, Needs, ProviderKind, Services};
+use crate::services::{self, Needs, Services};
 use crate::theme::Theme;
 use crate::widgets;
 
@@ -94,13 +94,10 @@ impl PanelKind {
         }
     }
 
-    /// Providers the panel needs on top of the config's while it is open: the
-    /// battery panel's brightness sliders.
+    /// Providers the panel needs on top of the config's while it is open
+    /// (none today: each panel reads its own module's provider).
     fn needs(self) -> Needs {
-        match self {
-            PanelKind::Battery => Needs::default().with(ProviderKind::Brightness),
-            _ => Needs::default(),
-        }
+        Needs::default()
     }
 
     /// Ask the providers for fresh data as the panel opens.
@@ -108,9 +105,7 @@ impl PanelKind {
         let services = cx.global::<Services>();
         match self {
             // A provider started for this panel reads everything anyway.
-            PanelKind::Battery | PanelKind::Brightness
-                if services.brightness.read(cx).is_running() =>
-            {
+            PanelKind::Brightness if services.brightness.read(cx).is_running() => {
                 services
                     .brightness
                     .read(cx)
@@ -175,7 +170,6 @@ impl PanelKind {
                 let caffeine = s.caffeine.clone();
                 vec![
                     cx.observe(&power, |p, _, cx| on_change(p, cx)),
-                    cx.observe(&brightness, |p, _, cx| on_change(p, cx)),
                     cx.observe(&caffeine, |_, _, cx| cx.notify()),
                 ]
             }
@@ -199,13 +193,9 @@ impl PanelKind {
         let s = cx.global::<Services>();
         let empty = || div().into_any_element();
         match self {
-            PanelKind::Battery => match s.power.read(cx).state() {
-                Some(power) => {
-                    let brightness = s.brightness.read(cx).state();
-                    widgets::battery::panel_body(theme, power, brightness, controls, cx)
-                }
-                None => empty(),
-            },
+            PanelKind::Battery => s.power.read(cx).state().map_or_else(empty, |power| {
+                widgets::battery::panel_body(theme, power, controls, cx)
+            }),
             PanelKind::Volume => s.audio.read(cx).state().map_or_else(empty, |state| {
                 widgets::volume::panel_body(theme, state, controls, cx)
             }),

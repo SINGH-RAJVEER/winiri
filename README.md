@@ -52,7 +52,7 @@ The optional [GPUI](https://www.gpui.rs/) companion puts a status bar on each mo
 
 | | |
 | :---: | :---: |
-| ![Battery panel with a brightness slider, battery charge, energy saver and Caffeine](docs/assets/shot-shell-battery-panel.png)<br>**System panels.** Open controls for Wi-Fi, Bluetooth, audio, battery or media from the bar. | ![Power menu with Lock, Sleep, Sign out, Restart and Shut down](docs/assets/shot-shell-power.png)<br>**Power menu.** Lock, sleep, sign out, restart or shut down from the bar. |
+| ![Battery panel with battery charge, energy saver and Caffeine](docs/assets/shot-shell-battery-panel.png)<br>**System panels.** Open controls for Wi-Fi, Bluetooth, audio, battery or media from the bar. | ![Power menu with Lock, Sleep, Sign out, Restart and Shut down](docs/assets/shot-shell-power.png)<br>**Power menu.** Lock, sleep, sign out, restart or shut down from the bar. |
 | ![App launcher with a search for Calculator](docs/assets/shot-shell-launcher.png)<br>**App launcher.** `Win+Space` searches the Start menu’s app list and ranks matches by how often you use them. | ![Build finished notification from an example app](docs/assets/shot-shell-notification.png)<br>**Notification pop-ups.** The shell can display notifications and suppress Windows banners while keeping them in Notification Center. |
 
 Winiri starts the shell, restarts it after a crash, and stops it on exit. The shell can also hide the Windows taskbar and show its own volume and brightness pop-ups. [Shell configuration](docs/DOCUMENTATION.md#shell-) · [Design notes](docs/design/winiri-shell.md)

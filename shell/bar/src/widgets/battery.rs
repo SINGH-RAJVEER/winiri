@@ -1,14 +1,11 @@
-//! The battery module (icon and percent on the bar) and its panel (display
-//! brightness, charge, a level bar, charging state, time left, energy saver and Caffeine).
-//! Data: the power provider's [`PowerState`], and the brightness provider's
-//! [`BrightnessState`] for the sliders (the panel keeps that provider running
-//! while it is open). Hidden when there is no battery.
+//! The battery module (icon and percent on the bar) and its panel (charge, a
+//! level bar, charging state, time left, energy saver and Caffeine).
+//! Data: the power provider's [`PowerState`]. Hidden when there is no battery.
 
 use gpui::{div, prelude::*, px, AnyElement, App, FontWeight, SharedString};
-use winiri_shell_core::providers::brightness::BrightnessState;
 use winiri_shell_core::providers::power::{Battery, PowerState};
 
-use super::{brightness::brightness_rows, level_bar, row};
+use super::{level_bar, row};
 use crate::caffeine::{Action, Caffeine, Status};
 use crate::components::{control, switch, ControlCounter, Controls};
 use crate::icons;
@@ -38,7 +35,6 @@ pub fn module(theme: &Theme, state: &PowerState) -> Option<AnyElement> {
 pub fn panel_body(
     theme: &Theme,
     state: &PowerState,
-    brightness: Option<&BrightnessState>,
     controls: &mut Controls,
     cx: &App,
 ) -> AnyElement {
@@ -46,7 +42,6 @@ pub fn panel_body(
         return div().into_any_element();
     };
     let mut controls = controls.counter();
-    let sliders = brightness.and_then(|b| brightness_rows(theme, b, &mut controls, cx));
     let headline = div()
         .flex()
         .flex_row()
@@ -75,7 +70,6 @@ pub fn panel_body(
         .flex()
         .flex_col()
         .gap(theme.panel_gap)
-        .children(sliders)
         .child(headline)
         .child(level_bar(theme, battery.percent, theme.level_fill));
     if let Some(minutes) = battery.minutes_left {
