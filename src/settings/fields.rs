@@ -31,6 +31,20 @@ bluetooth, volume, brightness, battery, keyboard-layout, clock, power";
 
 pub const FIELDS: &[FieldSpec] = &[
     FieldSpec {
+        key: "updates_check",
+        label: "Check for updates",
+        hint: "Once a day; a notification says when a new version is out",
+        page: 0,
+        kind: FieldKind::Boolean,
+    },
+    FieldSpec {
+        key: "updates_install",
+        label: "Install updates automatically",
+        hint: "Windows asks for permission, then Winiri restarts on the new version",
+        page: 0,
+        kind: FieldKind::Boolean,
+    },
+    FieldSpec {
         key: "inner_gaps",
         label: "Gap between windows",
         hint: "Logical pixels, 0–1000",
@@ -356,6 +370,11 @@ pub fn initial_values(c: &Config) -> Values {
         ),
         ("unified_grid", c.layout.unified_grid.to_string()),
         ("shell_on", c.shell.on.to_string()),
+        ("updates_check", c.updates.check_automatically.to_string()),
+        (
+            "updates_install",
+            c.updates.install_automatically.to_string(),
+        ),
         (
             "shell_position",
             match c.shell.bar.position {
@@ -461,6 +480,7 @@ pub fn changed_fragment(before: &Values, after: &Values) -> Result<String> {
         String::new(),
     );
     let (mut depth, mut touchpad, mut corners) = (String::new(), String::new(), String::new());
+    let mut updates = String::new();
     let (mut shell, mut bar, mut clock, mut osd, mut notifications) = (
         String::new(),
         String::new(),
@@ -594,6 +614,12 @@ pub fn changed_fragment(before: &Values, after: &Values) -> Result<String> {
                 "shell_notifications" => {
                     notifications.push_str(&format!("on {};\n", boolean(value)?))
                 }
+                "updates_check" => {
+                    updates.push_str(&format!("check-automatically {};\n", boolean(value)?))
+                }
+                "updates_install" => {
+                    updates.push_str(&format!("install-automatically {};\n", boolean(value)?))
+                }
                 "shell_replace_banners" => {
                     notifications.push_str(&format!("replace-windows {};\n", boolean(value)?))
                 }
@@ -613,13 +639,14 @@ pub fn changed_fragment(before: &Values, after: &Values) -> Result<String> {
     shell.push_str(&block("osd", &osd));
     shell.push_str(&block("notifications", &notifications));
     let result = format!(
-        "{}{}{}{}{}{}",
+        "{}{}{}{}{}{}{}",
         block("layout", &layout),
         block("input", &input),
         block("animations", &animations),
         block("hotkey-overlay", &overlay),
         block("gestures", &block("hot-corners", &corners)),
-        block("shell", &shell)
+        block("shell", &shell),
+        block("updates", &updates)
     );
     validate_fragment(&result)?;
     Ok(result)
@@ -948,6 +975,38 @@ on false;
         assert!(!result.has_errors(), "{:?}", result.issues);
         assert!(!result.config.layout.hide_caption_buttons);
         assert_eq!(result.config.layout.inner_gaps, 8.0, "the rest is kept");
+    }
+
+    #[test]
+    fn update_switches_read_and_write_the_updates_section() {
+        let defaults = initial_values(&decode_text("", "fixture.kdl", None).config);
+        assert_eq!(
+            defaults["updates_check"], "true",
+            "checking is on by default"
+        );
+        assert_eq!(
+            defaults["updates_install"], "false",
+            "installing is off by default"
+        );
+
+        let source = "layout { gaps { inner 8; } }\nupdates { check-automatically false; }\n";
+        let decoded = decode_text(source, "fixture.kdl", None);
+        assert!(!decoded.has_errors(), "{:?}", decoded.issues);
+        let before = initial_values(&decoded.config);
+        assert_eq!(before["updates_check"], "false");
+        let mut after = before.clone();
+        after.insert("updates_check".into(), "true".into());
+        after.insert("updates_install".into(), "true".into());
+        let fragment = changed_fragment(&before, &after).unwrap();
+        assert!(fragment.contains("updates {"), "{fragment}");
+        let result = compose(source, &fragment);
+        assert!(!result.has_errors(), "{:?}", result.issues);
+        assert!(result.config.updates.check_automatically);
+        assert!(result.config.updates.install_automatically);
+        assert_eq!(result.config.layout.inner_gaps, 8.0, "the rest is kept");
+        let mut bad = before.clone();
+        bad.insert("updates_install".into(), "maybe".into());
+        assert!(changed_fragment(&before, &bad).is_err());
     }
 
     #[test]

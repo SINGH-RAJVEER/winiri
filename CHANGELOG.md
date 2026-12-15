@@ -5,6 +5,15 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- Winiri checks for updates: two minutes after it starts and then once a day it asks GitHub for
+  the latest release, and a notification says when a newer version is out. The tray menu has
+  **Check for updates**, and **Install update** once one is found; Settings has both switches
+  and **Check for updates now** on its Home page. With `updates { install-automatically true }`
+  a new release is downloaded, checked against its checksum and installed as soon as it is
+  found: Winiri closes, Windows asks for administrator rights once, and Winiri starts again on
+  the new version. New `check-for-updates` and `install-update` actions do the same from a key
+  or `winiri-ctl action`.
+
 ## [0.3.1] — 2026-12-15
 
 - `Win+L` works in Winiri binds. Windows locks the session on Win+L before any keyboard hook

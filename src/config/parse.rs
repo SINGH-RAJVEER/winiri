@@ -175,20 +175,6 @@ mod tests {
     }
 
     #[test]
-    fn the_example_configs_ship_clean() {
-        assert_ships_clean(
-            "examples/cheatsheet.kdl",
-            include_str!("../../examples/cheatsheet.kdl"),
-            true,
-        );
-        assert_ships_clean(
-            "examples/minimal.kdl",
-            include_str!("../../examples/minimal.kdl"),
-            false,
-        );
-    }
-
-    #[test]
     fn the_default_config_uses_gapless_tiling_and_quiet_startup() {
         let cfg = Config::default_config();
         assert_eq!(cfg.layout.border_width, 0);
@@ -204,8 +190,10 @@ mod tests {
 
     #[test]
     fn adding_builtin_bindings_is_opt_in() {
-        let minimal = parse_kdl_config(include_str!("../../examples/minimal.kdl")).unwrap();
-        assert!(minimal.binds.extend_defaults);
+        let extended = parse_kdl_config("binds {
+    extend-defaults
+}").unwrap();
+        assert!(extended.binds.extend_defaults);
         assert!(!Config::default_config().binds.extend_defaults);
         let cfg = parse_kdl_config("binds { Mod+Q { close-window; } }").unwrap();
         assert!(

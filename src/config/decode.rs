@@ -327,6 +327,7 @@ const TOP_LEVEL: &[&str] = &[
     "spawn-sh-at-startup",
     "accessibility",
     "shell",
+    "updates",
     "include",
 ];
 
@@ -1167,6 +1168,7 @@ impl Decoder {
                 "overview" => self.decode_overview(node, &mut cfg.overview),
                 "shell" => self.decode_shell(node, &mut cfg.shell),
                 "accessibility" => self.decode_accessibility(node, cfg),
+                "updates" => self.decode_updates(node, cfg),
                 "debug" => self.decode_debug(node, cfg),
                 "include" => self.decode_include(node, cfg),
                 other => match top_level_unsupported(other) {
@@ -2829,6 +2831,30 @@ impl Decoder {
         }
     }
 
+    /// `updates { check-automatically <bool>; install-automatically <bool> }` (winiri extension).
+    fn decode_updates(&mut self, node: &Node, cfg: &mut Config) {
+        self.section(node);
+        for child in node.kids() {
+            match norm(&child.name).as_str() {
+                "check-automatically" => {
+                    if let Some(value) = self.flag(child) {
+                        cfg.updates.check_automatically = value;
+                    }
+                }
+                "install-automatically" => {
+                    if let Some(value) = self.flag(child) {
+                        cfg.updates.install_automatically = value;
+                    }
+                }
+                _ => self.unknown(
+                    child,
+                    "'updates'",
+                    &["check-automatically", "install-automatically"],
+                ),
+            }
+        }
+    }
+
     fn decode_accessibility(&mut self, node: &Node, cfg: &mut Config) {
         let kids = node.kids();
         if kids.is_empty() {
@@ -3887,6 +3913,19 @@ mod tests {
         assert!(warnings(&d)[0].contains("disable-direct-scanout"));
         // A value that is not a boolean is an error, not a silent default.
         assert!(load("debug { strict-new-window-focus-policy \"maybe\"; }").has_errors());
+    }
+
+    #[test]
+    fn updates_are_checked_but_not_installed_by_default() {
+        let d = clean("").updates;
+        assert!(d.check_automatically && !d.install_automatically);
+        let on = clean("updates { install-automatically; }").updates;
+        assert!(on.check_automatically && on.install_automatically);
+        let off = clean("updates {\n    check-automatically false\n}").updates;
+        assert!(!off.check_automatically && !off.install_automatically);
+        assert!(load("updates { install-automatically \"maybe\"; }").has_errors());
+        assert!(!load("updates { nightly; }").issues.is_empty());
+        assert!(load("updates true").has_errors() || !load("updates true").issues.is_empty());
     }
 
     #[test]

@@ -556,6 +556,35 @@ restarting it until the next config reload. To stop the shell, Winiri sends it C
 can remove its bars and show the taskbar again. If it is still running 3 s later, Winiri
 terminates it. `--no-autostart` keeps the shell from starting.
 
+### `updates {}`
+
+```kdl
+updates {
+    check-automatically true    // the default
+    install-automatically true  // off by default
+}
+```
+
+Winiri asks GitHub for the latest release two minutes after it starts and then once a day.
+When the release is newer than the running version, a notification says so (once per
+version), and the tray icon's menu offers **Install update**. **Check for updates** in that
+menu, the `check-for-updates` action and **Check for updates now** in Settings check at once
+and say "up to date" too. Settings shows both switches on its Home page.
+
+An install downloads the setup program for this PC's architecture and its `.sha256` file to
+`%LOCALAPPDATA%\winiri\updates`, and checks the download against the checksum. Winiri then
+quits the usual way (every window is put back) and a helper there runs setup silently.
+Windows asks for administrator rights once, because Winiri is installed for all users. When
+setup is done, or the prompt was declined, the helper starts Winiri again and a notification
+says how it went. With `install-automatically` an install starts as soon as a check finds a
+release. A version whose prompt was declined is not installed on its own again; **Install
+update** and the `install-update` action still install it. Setup keeps your choice of
+components and of **Start with Windows**.
+
+Only a copy installed by setup updates itself. A portable or development copy is told where to
+download the new version. `--no-autostart` turns checks off. The helper's log is
+`apply.log` and setup's is `setup.log`, both in the updates folder.
+
 ### Programs to start
 
 `spawn-at-startup "prog" "arg" ...` (every argument its own string) and `spawn-sh-at-startup "command"`.
@@ -643,6 +672,8 @@ Names are matched case-insensitively and `_`, `-` and spaces are ignored, so `Br
 | `scroll-left` | — | — | Scroll workspace left |
 | `scroll-right` | — | — | Scroll workspace right |
 | `quit` | `exit` | — | Exit winiri |
+| `check-for-updates` | — | — | Look for a new Winiri release now and say what was found (see `updates {}`) |
+| `install-update` | — | — | Install a newer Winiri release now, if there is one |
 | `switch-workspace` | `workspace` | `n` | Focus the `n`-th workspace from the top of the monitor (`Ctrl+Alt+1`–`9`); a number past the last workspace is the last one |
 | `focus-workspace-down` | `focus-workspace-next`, `workspace-next` | — | The workspace below (no wrapping) |
 | `focus-workspace-up` | `focus-workspace-prev`, `workspace-prev` | — | The workspace above (no wrapping) |
