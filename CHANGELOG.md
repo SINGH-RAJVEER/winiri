@@ -5,6 +5,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.3.4] — 2026-12-16
+
 - The battery panel shows the charging power in watts while the battery charges, updated every
   two seconds while the panel is open.
 - In Settings, the page header's **Refresh** button is now **Check for updates**. It also reads
