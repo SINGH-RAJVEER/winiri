@@ -5,6 +5,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.3.1] — 2026-12-15
+
 - `Win+L` works in Winiri binds. Windows locks the session on Win+L before any keyboard hook
   sees it, so while a bind uses Win+L, Winiri sets the per-user `DisableLockWorkstation` policy
   and restores it on exit. `lock-session` still locks. Setup runs the new
@@ -1547,5 +1549,6 @@ Initial public release. See `docs/PROGRESS.md` for the full feature matrix.
 - A handful of anti-cheat shims dislike `WH_MOUSE_LL` — disable the mouse
   hook in those games
 
-[Unreleased]: https://github.com/SINGH-RAJVEER/winiri/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/SINGH-RAJVEER/winiri/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/SINGH-RAJVEER/winiri/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/SINGH-RAJVEER/winiri/compare/v0.1.0...v0.3.0
