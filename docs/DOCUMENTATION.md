@@ -568,8 +568,8 @@ updates {
 Winiri asks GitHub for the latest release two minutes after it starts and then once a day.
 When the release is newer than the running version, a notification says so (once per
 version), and the tray icon's menu offers **Install update**. **Check for updates** in that
-menu, the `check-for-updates` action and **Check for updates now** in Settings check at once
-and say "up to date" too. Settings shows both switches on its Home page.
+menu, the `check-for-updates` action and the **Check for updates** button in the Settings page
+header check at once and say "up to date" too. Settings shows both switches on its Home page.
 
 An install downloads the setup program for this PC's architecture and its `.sha256` file to
 `%LOCALAPPDATA%\winiri\updates`, and checks the download against the checksum. Winiri then

@@ -68,7 +68,7 @@ const DESCRIPTIONS: [&str; 7] = [
 const NAV: usize = 100;
 const SAVE: usize = 101;
 const REVERT: usize = 102;
-const REFRESH: usize = 103;
+const CHECK_UPDATES: usize = 103;
 const START: usize = 104;
 const STOP: usize = 105;
 const STARTUP: usize = 106;
@@ -98,7 +98,6 @@ const GUIDE_FULL: usize = 132;
 /// The guide's `[Mod] = [Ctrl] + [Alt]` keycaps beside a shortcuts heading.
 const MOD_LEGEND: usize = 133;
 const ALL_SHORTCUTS: usize = 143;
-const CHECK_UPDATES: usize = 144;
 const FIELD_BASE: usize = 200;
 /// Owner-drawn frame around the edit control whose id is added.
 const FRAME_BASE: usize = 1000;
@@ -591,7 +590,7 @@ struct App {
     status_label: HWND,
     save_button: HWND,
     revert_button: HWND,
-    refresh_button: HWND,
+    updates_button: HWND,
     font: HFONT,
     heading_font: HFONT,
     small_font: HFONT,
@@ -814,7 +813,7 @@ impl App {
             status_label: HWND::default(),
             save_button: HWND::default(),
             revert_button: HWND::default(),
-            refresh_button: HWND::default(),
+            updates_button: HWND::default(),
             brand: HWND::default(),
             byline: HWND::default(),
             font: HFONT::default(),
@@ -1061,7 +1060,7 @@ impl App {
             self.nav,
             self.save_button,
             self.revert_button,
-            self.refresh_button,
+            self.updates_button,
             self.panel,
         ] {
             self.theme_control(control);
@@ -1194,11 +1193,16 @@ impl App {
         )?;
         self.revert_button =
             self.control(self.hwnd, w!("BUTTON"), "&Revert", WS_TABSTOP, REVERT)?;
-        // Refresh sits in the page header on the pages that show live state
-        // (Home, Displays, Diagnostics). It stays a direct child of this window
-        // with id 103: the desktop CI test clicks it through GetDlgItem.
-        self.refresh_button =
-            self.control(self.hwnd, w!("BUTTON"), "Re&fresh", WS_TABSTOP, REFRESH)?;
+        // Check for updates sits in the page header on the pages that show live
+        // state (Home, Displays, Diagnostics). The manager runs the check, and
+        // the reply re-reads its state too, as every worker job does.
+        self.updates_button = self.control(
+            self.hwnd,
+            w!("BUTTON"),
+            "Check for &updates",
+            WS_TABSTOP,
+            CHECK_UPDATES,
+        )?;
         self.build_page()?;
         if !self.offline {
             self.worker = Some(Worker::new(self.hwnd, self.path.clone())?);
@@ -1869,7 +1873,7 @@ impl App {
         set_text(self.title, PAGES[self.page]);
         set_text(self.subtitle, DESCRIPTIONS[self.page]);
         let _ = ShowWindow(
-            self.refresh_button,
+            self.updates_button,
             if shows_runtime(self.page) {
                 SW_SHOW
             } else {
@@ -2038,8 +2042,6 @@ impl App {
         };
         if self.document.is_some() {
             y += 28;
-            let check = self.link_right("Check for updates now", CHECK_UPDATES, y - 4, 170)?;
-            let _ = EnableWindow(check, !self.busy && running && !self.offline);
             self.grouped_fields(0, y)?;
         }
         if !self.startup_error.is_empty() || self.document.is_none() {
@@ -2738,7 +2740,13 @@ impl App {
             self.save_button,
             self.document.is_some() && !self.busy && dirty,
         );
-        let _ = EnableWindow(self.refresh_button, !self.busy && !self.offline);
+        let _ = EnableWindow(
+            self.updates_button,
+            !self.busy
+                && !self.offline
+                && self.snapshot.compatible
+                && self.snapshot.identity.is_some(),
+        );
         for (id, enabled) in [
             (
                 START,
@@ -2764,7 +2772,7 @@ impl App {
                 "Winiri Settings"
             },
         );
-        for button in [self.save_button, self.revert_button, self.refresh_button] {
+        for button in [self.save_button, self.revert_button, self.updates_button] {
             let _ = InvalidateRect(button, None, false);
         }
     }
@@ -3425,9 +3433,9 @@ impl App {
             (h - nav_top - self.scale(16)).max(self.scale(100)),
             false,
         )?;
-        let refresh_w = self.scale(104);
+        let updates_w = self.scale(156);
         let header_w = if shows_runtime(self.page) {
-            content_w - refresh_w - self.scale(12)
+            content_w - updates_w - self.scale(12)
         } else {
             content_w
         };
@@ -3448,10 +3456,10 @@ impl App {
             false,
         )?;
         MoveWindow(
-            self.refresh_button,
-            content_r - refresh_w,
+            self.updates_button,
+            content_r - updates_w,
             self.scale(30),
-            refresh_w,
+            updates_w,
             self.scale(32),
             false,
         )?;
@@ -3892,7 +3900,6 @@ impl App {
                 }
                 SAVE => self.save()?,
                 REVERT => self.revert()?,
-                REFRESH => self.queue(Work::Refresh),
                 CHECK_UPDATES => {
                     if let Some(id) = &self.snapshot.identity {
                         self.queue(Work::CheckUpdates(id.pid));
@@ -4273,7 +4280,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                 app.nav,
                 app.save_button,
                 app.revert_button,
-                app.refresh_button,
+                app.updates_button,
             ]
             .into_iter()
             .chain(app.children.iter().map(|c| c.hwnd))
@@ -4410,7 +4417,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                 app.subtitle,
                 app.save_button,
                 app.revert_button,
-                app.refresh_button,
+                app.updates_button,
             ] {
                 SendMessageW(child, WM_SETFONT, WPARAM(app.font.0 as usize), LPARAM(1));
             }
