@@ -5,6 +5,91 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.3.0] — 2026-12-15
+
+Winiri now installs for all users under Program Files, and the status bar gains a system tray
+dropdown, a Mobile hotspot switch, saved Wi-Fi networks and simpler Caffeine controls. This
+release also fixes a set of crashes and stuck states found in an audit of the code base.
+
+- The bar has a **system tray dropdown**: an arrow just before the Wi-Fi icon opens the
+  notification area icons that the hidden taskbar used to show. Click an icon as you would on the
+  taskbar, or right-click it for its menu ([#40](https://github.com/SINGH-RAJVEER/winiri/issues/40)).
+  It is in the default bar; an existing config adds `"tray"` to a zone, for example
+  `right "media" "tray" "network" ...`.
+- A new `lock-session` action locks the session. Windows reserves `Win+L`, so the default config
+  binds it to `Win+Enter` (on release) instead of starting `rundll32`.
+- If a Windows scan-code map sends the physical Windows keys as F24 and F22, a `RemappedWin`
+  modifier makes them act as Win for every Winiri shortcut, and `RemappedWin+L` can be bound.
+  See TROUBLESHOOTING.
+- Opening the overview no longer starts on a full-screen wallpaper card: the cards' wallpaper fades
+  in as it zooms out, and back as it closes.
+- The bar's Wi-Fi panel has a **Mobile hotspot** switch under the Wi-Fi switch. While the hotspot
+  is on, it shows the network name and how many devices are connected. It appears when Windows can
+  share the current internet connection.
+- When Windows hides nearby Wi-Fi networks from desktop apps (Windows 11 24H2 without location
+  access), the Wi-Fi panel lists your **saved networks** instead and can still join them.
+- **Caffeine** in the battery panel is one switch with a status line. While it is on, duration
+  chips (Always, 30 min, 1 h, 2 h) pick how long; the switch remembers the last one.
+- The workspace indicator, the box with the workspace's name at the top of the screen, is now
+  **opt-in** with `layout { workspace-indicator }`. The bar already appears briefly on a switch.
+- The auto-hidden bar's one-pixel edge is transparent, so no line shows over the top of windows.
+- Floating windows stay above tiled windows on every active display, including sticky windows and
+  while another app has focus, without being activated.
+- The overview no longer flashes a placeholder frame when it opens.
+- Faster layout and overlays: tiles are found through an index instead of a full scan, the
+  compositor uploads only the parts of a frame that changed, and window decorations no longer keep
+  a full-size bitmap.
+
+### Fixes
+
+- A second Winiri started while one is starting no longer rearranges the desktop before exiting
+  ([#9](https://github.com/SINGH-RAJVEER/winiri/issues/9)).
+- Two screenshots taken in the same second no longer overwrite each other, and a busy clipboard no
+  longer stops the file from being saved ([#10](https://github.com/SINGH-RAJVEER/winiri/issues/10)).
+- A window closed while the only display was off no longer comes back as an empty tile
+  ([#11](https://github.com/SINGH-RAJVEER/winiri/issues/11)).
+- Closing the focused window no longer leaves its workspace without focus
+  ([#12](https://github.com/SINGH-RAJVEER/winiri/issues/12)).
+- Fixed undefined behaviour in the screenshot overlay's window procedure
+  ([#13](https://github.com/SINGH-RAJVEER/winiri/issues/13)).
+- A deeply nested config no longer crashes Winiri on reload
+  ([#14](https://github.com/SINGH-RAJVEER/winiri/issues/14)).
+- Placing a floating window on an empty work area, or resizing a column by a huge amount over IPC,
+  no longer crashes Winiri ([#15](https://github.com/SINGH-RAJVEER/winiri/issues/15)).
+- `get_state` reports the focused monitor's active workspace, `winiri-ctl --json` exits with 1 when
+  the request is rejected, and a cut-off UTF-16 config is rejected instead of silently truncated
+  ([#16](https://github.com/SINGH-RAJVEER/winiri/issues/16)).
+- Changing only the animation speed in Settings no longer turns animations back on
+  ([#17](https://github.com/SINGH-RAJVEER/winiri/issues/17)).
+- A horizontal gesture on an empty workspace no longer leaves the layout stuck in gesture mode
+  ([#18](https://github.com/SINGH-RAJVEER/winiri/issues/18)).
+- Turning off the auto-tile threshold also turns off its zoom
+  ([#19](https://github.com/SINGH-RAJVEER/winiri/issues/19)).
+- `output { off }` on the only display no longer removes it from the layout
+  ([#20](https://github.com/SINGH-RAJVEER/winiri/issues/20)).
+- A Settings save that fails halfway puts `config.kdl` back instead of leaving it missing
+  ([#21](https://github.com/SINGH-RAJVEER/winiri/issues/21)).
+- Windows' own notification banners are only hidden while the bar can read and show notifications
+  ([#22](https://github.com/SINGH-RAJVEER/winiri/issues/22)).
+- Taking a screenshot of a hung window no longer stalls keyboard shortcuts
+  ([#23](https://github.com/SINGH-RAJVEER/winiri/issues/23)).
+- Windows hidden on other workspaces stay recorded until they are visible again, so a failed restore
+  can be retried on quit or the next start ([#24](https://github.com/SINGH-RAJVEER/winiri/issues/24)).
+- Shortcuts keep working after using the tray menu or the screenshot overlay
+  ([#25](https://github.com/SINGH-RAJVEER/winiri/issues/25)).
+- `winiri-ctl` and the bar can reconnect after Windows briefly runs out of pipe instances
+  ([#26](https://github.com/SINGH-RAJVEER/winiri/issues/26)).
+- Dragging a column to reorder it while switching workspaces no longer swaps columns on the other
+  workspace ([#27](https://github.com/SINGH-RAJVEER/winiri/issues/27)).
+- The bar keeps its reserved space and full-screen hiding after Explorer restarts
+  ([#35](https://github.com/SINGH-RAJVEER/winiri/issues/35)).
+- A window whose uncloak fails on a workspace switch keeps its recovery record, so quitting or the
+  next start shows it again ([#36](https://github.com/SINGH-RAJVEER/winiri/issues/36)).
+- An include in a folder created after Winiri started is picked up when the folder and file appear
+  ([#37](https://github.com/SINGH-RAJVEER/winiri/issues/37)).
+
+### Also in this release
+
 - Groundwork for tiling the windows of programs run as administrator
   ([#1](https://github.com/SINGH-RAJVEER/winiri/issues/1)). A build made with
   `WINIRI_UIACCESS=1` asks for `uiAccess` in `winiri.exe`'s manifest; signed and
@@ -1455,4 +1540,5 @@ Initial public release. See `docs/PROGRESS.md` for the full feature matrix.
 - A handful of anti-cheat shims dislike `WH_MOUSE_LL` — disable the mouse
   hook in those games
 
-[Unreleased]: https://github.com/SINGH-RAJVEER/winiri/compare/v0.1.2...HEAD
+[Unreleased]: https://github.com/SINGH-RAJVEER/winiri/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/SINGH-RAJVEER/winiri/compare/v0.1.0...v0.3.0
