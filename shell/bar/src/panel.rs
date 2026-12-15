@@ -41,6 +41,7 @@ use winiri_shell_core::config::BarPosition;
 use winiri_shell_core::providers::bluetooth::RadioState;
 use winiri_shell_core::providers::brightness::BrightnessCommand;
 use winiri_shell_core::providers::network::NetworkCommand;
+use winiri_shell_core::providers::power::PowerCommand;
 
 use crate::appbar;
 use crate::bars;
@@ -392,7 +393,7 @@ pub fn close(cx: &mut App) {
         appbar::set_panel_open(device, false);
     }
     services::set_panel_needs(Needs::default(), cx);
-    set_caffeine_panel_visible(false, cx);
+    set_battery_panel_visible(false, cx);
     let Some(open) = open else {
         return;
     };
@@ -421,7 +422,7 @@ fn open(request: PanelRequest, cx: &mut App) {
     host.opening = Some((id, request.kind, request.device.clone()));
     request.kind.opening(cx);
     services::set_panel_needs(request.kind.needs(), cx);
-    set_caffeine_panel_visible(request.kind == PanelKind::Battery, cx);
+    set_battery_panel_visible(request.kind == PanelKind::Battery, cx);
     // An autohidden bar stays shown while its panel is open.
     appbar::set_panel_open(&request.device, true);
     cx.spawn(async move |cx| {
@@ -438,8 +439,12 @@ fn open(request: PanelRequest, cx: &mut App) {
     .detach();
 }
 
-fn set_caffeine_panel_visible(visible: bool, cx: &mut App) {
-    let caffeine = cx.global::<Services>().caffeine.clone();
+/// The battery panel shows Caffeine's countdown and the charging watts, which
+/// update every second or two only while it is open.
+fn set_battery_panel_visible(visible: bool, cx: &mut App) {
+    let services = cx.global::<Services>();
+    let caffeine = services.caffeine.clone();
+    services.power.read(cx).send(PowerCommand::Live(visible));
     caffeine.update(cx, |caffeine, cx| caffeine.set_panel_visible(visible, cx));
 }
 

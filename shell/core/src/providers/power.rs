@@ -22,10 +22,17 @@
 //!
 //! The window procedure only records the saver values the notifications carry
 //! and calls [`Waker::wake`]; the service re-reads on the worker thread and
-//! publishes (deduped). No timers, so an idle provider costs nothing. A desktop
-//! without a battery publishes `battery: None`.
+//! publishes (deduped). A desktop without a battery publishes `battery: None`.
+//!
+//! The charge rate (watts) comes from the battery driver ([`rate`]). Windows
+//! sends no notification when it changes, so while the battery panel shows it
+//! ([`PowerCommand::Live`]) a timer re-reads every [`LIVE_INTERVAL`]. Without
+//! the panel there are no timers, so an idle provider costs nothing.
+
+mod rate;
 
 use std::cell::Cell;
+use std::time::Duration;
 
 use anyhow::Context as _;
 use windows::core::{w, GUID};
@@ -55,12 +62,24 @@ const GUID_ENERGY_SAVER_STATUS: GUID = GUID::from_u128(0x550e8400_e29b_41d4_a716
 /// The one wake tag: something about power changed; re-read everything.
 const WAKE_CHANGED: usize = 1;
 
-/// The power provider (`provider-power`). Its command is `()`: nothing to ask.
+/// How often the charge rate is re-read while [`PowerCommand::Live`] is on.
+pub const LIVE_INTERVAL: Duration = Duration::from_secs(2);
+
+/// The power provider (`provider-power`).
 pub struct Power {
     hwnd: HWND,
     /// Leaked in `start`, freed in `drop` after the window is gone.
     data: *mut WindowData,
     registrations: Vec<HPOWERNOTIFY>,
+    batteries: rate::Batteries,
+}
+
+/// What the UI can ask of the power provider.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PowerCommand {
+    /// Re-read every [`LIVE_INTERVAL`] (`true`, while the battery panel is
+    /// open) or only on power notifications (`false`).
+    Live(bool),
 }
 
 /// The machine's power state.
@@ -85,6 +104,9 @@ pub struct Battery {
     /// Windows' estimate of the time left on battery; `None` while on AC or
     /// while Windows is still estimating.
     pub minutes_left: Option<u32>,
+    /// The battery driver's rate in milliwatts: positive while charging,
+    /// negative while discharging; `None` when it does not report one.
+    pub rate_mw: Option<i32>,
 }
 
 /// What `GetSystemPowerStatus` reports, as plain numbers.
@@ -139,6 +161,7 @@ fn map_status(raw: RawStatus, hints: SaverHints) -> PowerState {
         percent: raw.percent.min(100),
         charging: raw.battery_flag != UNKNOWN && raw.battery_flag & FLAG_CHARGING != 0,
         minutes_left: (!on_ac && raw.life_time != u32::MAX).then_some(raw.life_time / 60),
+        rate_mw: None,
     });
     // Energy saver supersedes the older setting where both exist; the status
     // flag is the fallback when no notification has arrived.
@@ -162,7 +185,7 @@ struct WindowData {
 
 impl Service for Power {
     type State = PowerState;
-    type Command = ();
+    type Command = PowerCommand;
     const NAME: &'static str = "power";
 
     fn start(cx: &Context<PowerState>) -> anyhow::Result<Self> {
@@ -220,10 +243,11 @@ impl Service for Power {
             }
         }
 
-        let power = Power {
+        let mut power = Power {
             hwnd,
             data,
             registrations,
+            batteries: rate::Batteries::open(),
         };
         cx.publish(power.read()?);
         Ok(power)
@@ -240,16 +264,28 @@ impl Service for Power {
         }
     }
 
-    fn command(&mut self, _: (), _: &Context<PowerState>) {}
+    fn command(&mut self, command: PowerCommand, cx: &Context<PowerState>) {
+        match command {
+            PowerCommand::Live(true) => {
+                cx.set_timer(WAKE_CHANGED, LIVE_INTERVAL, true);
+                self.wake(WAKE_CHANGED, cx);
+            }
+            PowerCommand::Live(false) => cx.cancel_timer(WAKE_CHANGED),
+        }
+    }
 }
 
 impl Power {
-    fn read(&self) -> anyhow::Result<PowerState> {
+    fn read(&mut self) -> anyhow::Result<PowerState> {
         let mut status = SYSTEM_POWER_STATUS::default();
         unsafe { GetSystemPowerStatus(&mut status) }.context("GetSystemPowerStatus")?;
         // SAFETY: `data` lives until `drop`, and only this thread touches it.
         let hints = unsafe { &*self.data }.hints.get();
-        Ok(map_status(status.into(), hints))
+        let mut state = map_status(status.into(), hints);
+        if let Some(battery) = &mut state.battery {
+            battery.rate_mw = self.batteries.rate_mw();
+        }
+        Ok(state)
     }
 }
 
@@ -353,7 +389,8 @@ mod tests {
             Some(Battery {
                 percent: 64,
                 charging: true,
-                minutes_left: None
+                minutes_left: None,
+                rate_mw: None,
             })
         );
         assert!(s.on_ac);

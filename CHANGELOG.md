@@ -5,6 +5,11 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- The battery panel shows the charging power in watts while the battery charges, updated every
+  two seconds while the panel is open.
+- In Settings, the page header's **Refresh** button is now **Check for updates**. It also reads
+  the manager's state again, as Refresh did. The **Check for updates now** link on Home is gone.
+
 ## [0.3.3] — 2026-12-16
 
 - `close-window` (Win+Q by default) closes Winiri Settings. While Settings had the focus, Winiri

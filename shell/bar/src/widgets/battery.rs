@@ -1,6 +1,6 @@
 //! The battery module (icon and percent on the bar) and its panel (charge, a
-//! level bar, charging state, time left, energy saver, the charge limit and
-//! Caffeine).
+//! level bar, charging state, time left, charging watts, energy saver, the
+//! charge limit and Caffeine).
 //! Data: the power provider's [`PowerState`]. Hidden when there is no battery.
 
 use gpui::{div, prelude::*, px, AnyElement, App, FontWeight, SharedString};
@@ -80,6 +80,9 @@ pub fn panel_body(
             "Time left",
             SharedString::from(time_left(minutes)),
         ));
+    }
+    if let Some(watts) = charging_watts(battery) {
+        body = body.child(row(theme, "Charging at", watts));
     }
     let saver = div()
         .flex()
@@ -298,6 +301,13 @@ pub fn status(battery: &Battery, on_ac: bool) -> &'static str {
     }
 }
 
+/// The charging power, "45.3 W", while the battery charges and its driver
+/// reports a rate.
+pub fn charging_watts(battery: &Battery) -> Option<SharedString> {
+    let mw = battery.rate_mw.filter(|&mw| battery.charging && mw > 0)?;
+    Some(format!("{:.1} W", mw as f32 / 1000.0).into())
+}
+
 /// `95` → "1 h 35 min", `120` → "2 h", `7` → "7 min".
 pub fn time_left(minutes: u32) -> String {
     let (h, m) = (minutes / 60, minutes % 60);
@@ -317,7 +327,21 @@ mod tests {
             percent: 50,
             charging,
             minutes_left: None,
+            rate_mw: None,
         }
+    }
+
+    #[test]
+    fn charging_watts_only_while_charging() {
+        let mut b = battery(true);
+        assert_eq!(charging_watts(&b), None);
+        b.rate_mw = Some(45_260);
+        assert_eq!(charging_watts(&b), Some("45.3 W".into()));
+        b.rate_mw = Some(0);
+        assert_eq!(charging_watts(&b), None);
+        let mut b = battery(false);
+        b.rate_mw = Some(-12_000);
+        assert_eq!(charging_watts(&b), None);
     }
 
     #[test]
