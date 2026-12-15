@@ -17,6 +17,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   or `winiri-ctl action`.
 - The tests read the example configs that were removed from the repository, so they no longer
   built; they now carry their own snippets ([#46](https://github.com/SINGH-RAJVEER/winiri/issues/46)).
+- The battery panel no longer shows a brightness slider. Brightness has its own panel, so the
+  battery panel repeated it.
 
 ## [0.3.1] — 2026-12-15
 
