@@ -1,13 +1,15 @@
 //! The battery module (icon and percent on the bar) and its panel (charge, a
-//! level bar, charging state, time left, energy saver and Caffeine).
+//! level bar, charging state, time left, energy saver, the charge limit and
+//! Caffeine).
 //! Data: the power provider's [`PowerState`]. Hidden when there is no battery.
 
 use gpui::{div, prelude::*, px, AnyElement, App, FontWeight, SharedString};
+use winiri_shell_core::charge_limit;
 use winiri_shell_core::providers::power::{Battery, PowerState};
 
 use super::{level_bar, row};
 use crate::caffeine::{Action, Caffeine, Status};
-use crate::components::{control, switch, ControlCounter, Controls};
+use crate::components::{control, slider_in, switch, ControlCounter, Controls};
 use crate::icons;
 use crate::services::Services;
 use crate::theme::Theme;
@@ -88,10 +90,99 @@ pub fn panel_body(
             d.child(icons::icon(icons::LEAF, theme.icon_size).text_color(theme.accent))
         })
         .child(if state.saver { "On" } else { "Off" });
+    let divider = || div().h(px(1.)).bg(theme.panel_border);
     body.child(row(theme, "Energy saver", saver))
-        .child(div().h(px(1.)).bg(theme.panel_border))
+        .when_some(
+            charge_limit_controls(theme, &mut controls, cx),
+            |body, section| body.child(divider()).child(section),
+        )
+        .child(divider())
         .child(caffeine_controls(theme, &mut controls, cx))
         .into_any_element()
+}
+
+/// The charge limit: a switch and, while on, a slider for the limit. `None`
+/// when this laptop's limit cannot be set.
+fn charge_limit_controls(
+    theme: &Theme,
+    controls: &mut ControlCounter<'_>,
+    cx: &App,
+) -> Option<AnyElement> {
+    let limiter = cx.global::<Services>().charge_limit.read(cx);
+    if !limiter.available() {
+        return None;
+    }
+    let (enabled, limit, failed) = (limiter.enabled(), limiter.limit(), limiter.failed());
+    let toggle = switch(
+        theme,
+        "charge-limit",
+        &controls.next(cx),
+        "Charge limit",
+        enabled,
+        |on, cx| {
+            let charge_limit = cx.global::<Services>().charge_limit.clone();
+            charge_limit.update(cx, |charge_limit, cx| charge_limit.set_enabled(on, cx));
+        },
+    )
+    // Flush with the panel's other rows.
+    .mx(-theme.space_md);
+    let line = div()
+        .text_size(theme.text_size_small)
+        .text_color(if failed {
+            theme.warning
+        } else {
+            theme.fg_muted
+        })
+        .child(charge_limit_status(enabled, limit, failed));
+
+    let mut section = div()
+        .flex()
+        .flex_col()
+        .gap(theme.space_sm)
+        .child(toggle)
+        .child(line);
+    if enabled {
+        section = section.child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(theme.space_md)
+                .child(slider_in(
+                    theme,
+                    "charge-limit-percent",
+                    &controls.next(cx),
+                    limit,
+                    charge_limit::MIN..=charge_limit::MAX,
+                    false,
+                    |limit, cx| {
+                        let charge_limit = cx.global::<Services>().charge_limit.clone();
+                        charge_limit
+                            .update(cx, |charge_limit, cx| charge_limit.set_limit(limit, cx));
+                    },
+                ))
+                .child(
+                    div()
+                        .flex_none()
+                        .w(px(36.))
+                        .flex()
+                        .justify_end()
+                        .child(SharedString::from(format!("{limit}%"))),
+                ),
+        );
+    }
+    Some(section.into_any_element())
+}
+
+/// The line under the charge limit switch.
+pub fn charge_limit_status(enabled: bool, limit: u8, failed: bool) -> SharedString {
+    if failed {
+        "Could not set the charge limit".into()
+    } else if enabled {
+        format!("Stops charging at {limit}%").into()
+    } else {
+        "Charges to 100%".into()
+    }
 }
 
 /// Caffeine: a switch (on keeps the PC and display awake for the last picked
@@ -257,6 +348,19 @@ mod tests {
         assert_eq!(duration_label(Some(30)), "30 min");
         assert_eq!(duration_label(Some(120)), "2 h");
         assert_eq!(duration_label(Some(90)), "90 min");
+    }
+
+    #[test]
+    fn charge_limit_text() {
+        assert_eq!(
+            charge_limit_status(true, 80, false),
+            "Stops charging at 80%"
+        );
+        assert_eq!(charge_limit_status(false, 80, false), "Charges to 100%");
+        assert_eq!(
+            charge_limit_status(true, 80, true),
+            "Could not set the charge limit"
+        );
     }
 
     #[test]

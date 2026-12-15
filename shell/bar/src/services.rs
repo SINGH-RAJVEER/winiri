@@ -40,6 +40,7 @@ use winiri_shell_core::providers::{Commander, Provider, Service};
 
 use crate::banner_guard::BannerSlot;
 use crate::caffeine::Caffeine;
+use crate::charge_limit::ChargeLimit;
 use crate::osd;
 use crate::panel::{self, PanelKind};
 use crate::popups;
@@ -224,6 +225,7 @@ impl Needs {
 pub struct Services {
     pub power: Entity<Feed<Power>>,
     pub caffeine: Entity<Caffeine>,
+    pub charge_limit: Entity<ChargeLimit>,
     pub audio: Entity<Feed<Audio>>,
     pub network: Entity<Feed<Network>>,
     pub bluetooth: Entity<Feed<Bluetooth>>,
@@ -281,6 +283,7 @@ pub fn init(cx: &mut App, store: &Entity<Store>, banners: BannerSlot) {
     let services = Services {
         power: cx.new(|_| Feed::new()),
         caffeine: cx.new(|_| Caffeine::default()),
+        charge_limit: cx.new(ChargeLimit::new),
         audio: cx.new(|_| Feed::new()),
         network: cx.new(|_| Feed::new()),
         bluetooth: cx.new(|_| Feed::new()),
@@ -349,6 +352,7 @@ fn clone_handles(s: &Services) -> Services {
     Services {
         power: s.power.clone(),
         caffeine: s.caffeine.clone(),
+        charge_limit: s.charge_limit.clone(),
         audio: s.audio.clone(),
         network: s.network.clone(),
         bluetooth: s.bluetooth.clone(),

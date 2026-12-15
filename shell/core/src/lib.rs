@@ -9,6 +9,8 @@
 //!   (feature `apps`).
 //! - [`providers`]: system state for widgets (audio, network, Bluetooth, power,
 //!   media, brightness), one worker thread each, built per Cargo feature.
+//! - [`charge_limit`]: the battery charge limit (ASUS laptops) and the user's
+//!   saved choice (feature `provider-power`).
 //!
 //! Nothing here depends on a UI toolkit, so it builds and tests quickly.
 
@@ -16,6 +18,8 @@
 pub mod apps;
 #[cfg(all(windows, feature = "provider-notifications"))]
 pub mod banners;
+#[cfg(all(windows, feature = "provider-power"))]
+pub mod charge_limit;
 pub mod clock;
 pub mod config;
 pub mod ipc;

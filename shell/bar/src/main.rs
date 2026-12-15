@@ -5,6 +5,7 @@ mod appbar;
 mod banner_guard;
 mod bars;
 mod caffeine;
+mod charge_limit;
 mod clock;
 mod components;
 mod icons;

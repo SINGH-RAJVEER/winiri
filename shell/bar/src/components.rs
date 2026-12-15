@@ -7,6 +7,7 @@
 //! by position.
 
 use std::cell::Cell;
+use std::ops::RangeInclusive;
 use std::rc::Rc;
 
 use gpui::{
@@ -135,30 +136,33 @@ pub fn switch(
 // Slider
 // ---------------------------------------------------------------------------
 
-/// The new value for a key pressed on a slider: arrows ±1 (with Shift ±5),
-/// Page Up/Down ±5, Home/End to 0/100. `None` for other keys.
-pub fn slider_key(key: &str, shift: bool, value: u8) -> Option<u8> {
+/// The new value for a key pressed on a slider over `range`: arrows ±1 (with
+/// Shift ±5), Page Up/Down ±5, Home/End to either end. `None` for other keys.
+pub fn slider_key(key: &str, shift: bool, value: u8, range: RangeInclusive<u8>) -> Option<u8> {
+    let (min, max) = (i16::from(*range.start()), i16::from(*range.end()));
     let step = if shift { 5 } else { 1 };
-    let v = value.min(100) as i16;
+    let v = i16::from(value).clamp(min, max);
     let new = match key {
         "right" | "up" => v + step,
         "left" | "down" => v - step,
         "pageup" => v + 5,
         "pagedown" => v - 5,
-        "home" => 0,
-        "end" => 100,
+        "home" => min,
+        "end" => max,
         _ => return None,
     };
-    Some(new.clamp(0, 100) as u8)
+    Some(new.clamp(min, max) as u8)
 }
 
 /// The value under the pointer at `x` on a track starting at `left`, `width`
-/// wide (all in the same units). Clamped to 0..=100.
-pub fn slider_value_at(x: f32, left: f32, width: f32) -> u8 {
+/// wide (all in the same units), for a slider over `range`.
+pub fn slider_value_at(x: f32, left: f32, width: f32, range: RangeInclusive<u8>) -> u8 {
+    let (min, max) = (*range.start(), *range.end());
     if width <= 0.0 {
-        return 0;
+        return min;
     }
-    (((x - left) / width).clamp(0.0, 1.0) * 100.0).round() as u8
+    let fraction = ((x - left) / width).clamp(0.0, 1.0);
+    min + (fraction * f32::from(max.saturating_sub(min))).round() as u8
 }
 
 /// A horizontal 0..=100 slider. Keys: see [`slider_key`]; a click jumps to
@@ -174,9 +178,27 @@ pub fn slider(
     dimmed: bool,
     on_change: impl Fn(u8, &mut App) + 'static,
 ) -> Stateful<Div> {
+    slider_in(theme, id, focus, value, 0..=100, dimmed, on_change)
+}
+
+/// [`slider`] over `range` instead of 0..=100.
+pub fn slider_in(
+    theme: &Theme,
+    id: impl Into<ElementId>,
+    focus: &FocusHandle,
+    value: u8,
+    range: RangeInclusive<u8>,
+    dimmed: bool,
+    on_change: impl Fn(u8, &mut App) + 'static,
+) -> Stateful<Div> {
     let on_change = Rc::new(on_change);
-    let value = value.min(100);
-    let fraction = value as f32 / 100.0;
+    let (min, max) = (*range.start(), *range.end());
+    let value = value.clamp(min, max);
+    let fraction = if max > min {
+        f32::from(value - min) / f32::from(max - min)
+    } else {
+        0.0
+    };
     let thumb = px(14.);
     // The track's bounds this frame (for pointer → value), and the last value
     // sent, so a drag does not resend the same one on every move.
@@ -191,10 +213,15 @@ pub fn slider(
 
     let set = {
         let (track, sent, on_change) = (track.clone(), sent.clone(), on_change.clone());
+        let range = range.clone();
         move |x: Pixels, cx: &mut App| {
             if let Some(b) = track.get() {
-                let v =
-                    slider_value_at(f32::from(x), f32::from(b.origin.x), f32::from(b.size.width));
+                let v = slider_value_at(
+                    f32::from(x),
+                    f32::from(b.origin.x),
+                    f32::from(b.size.width),
+                    range.clone(),
+                );
                 if sent.replace(v) != v {
                     on_change(v, cx);
                 }
@@ -246,7 +273,7 @@ pub fn slider(
             let on_change = on_change.clone();
             move |event: &KeyDownEvent, _, cx| {
                 let k = &event.keystroke;
-                if let Some(v) = slider_key(&k.key, k.modifiers.shift, value) {
+                if let Some(v) = slider_key(&k.key, k.modifiers.shift, value, range.clone()) {
                     if v != value {
                         on_change(v, cx);
                     }
@@ -284,25 +311,37 @@ mod tests {
 
     #[test]
     fn keys_step_and_clamp() {
-        assert_eq!(slider_key("right", false, 50), Some(51));
-        assert_eq!(slider_key("up", true, 50), Some(55));
-        assert_eq!(slider_key("left", false, 0), Some(0));
-        assert_eq!(slider_key("down", true, 3), Some(0));
-        assert_eq!(slider_key("pageup", false, 98), Some(100));
-        assert_eq!(slider_key("pagedown", false, 50), Some(45));
-        assert_eq!(slider_key("home", false, 50), Some(0));
-        assert_eq!(slider_key("end", false, 50), Some(100));
-        assert_eq!(slider_key("tab", false, 50), None);
-        assert_eq!(slider_key("a", false, 50), None);
+        assert_eq!(slider_key("right", false, 50, 0..=100), Some(51));
+        assert_eq!(slider_key("up", true, 50, 0..=100), Some(55));
+        assert_eq!(slider_key("left", false, 0, 0..=100), Some(0));
+        assert_eq!(slider_key("down", true, 3, 0..=100), Some(0));
+        assert_eq!(slider_key("pageup", false, 98, 0..=100), Some(100));
+        assert_eq!(slider_key("pagedown", false, 50, 0..=100), Some(45));
+        assert_eq!(slider_key("home", false, 50, 0..=100), Some(0));
+        assert_eq!(slider_key("end", false, 50, 0..=100), Some(100));
+        assert_eq!(slider_key("tab", false, 50, 0..=100), None);
+        assert_eq!(slider_key("a", false, 50, 0..=100), None);
     }
 
     #[test]
     fn pointer_maps_to_values() {
-        assert_eq!(slider_value_at(10.0, 10.0, 200.0), 0);
-        assert_eq!(slider_value_at(110.0, 10.0, 200.0), 50);
-        assert_eq!(slider_value_at(210.0, 10.0, 200.0), 100);
-        assert_eq!(slider_value_at(-50.0, 10.0, 200.0), 0);
-        assert_eq!(slider_value_at(999.0, 10.0, 200.0), 100);
-        assert_eq!(slider_value_at(5.0, 0.0, 0.0), 0);
+        assert_eq!(slider_value_at(10.0, 10.0, 200.0, 0..=100), 0);
+        assert_eq!(slider_value_at(110.0, 10.0, 200.0, 0..=100), 50);
+        assert_eq!(slider_value_at(210.0, 10.0, 200.0, 0..=100), 100);
+        assert_eq!(slider_value_at(-50.0, 10.0, 200.0, 0..=100), 0);
+        assert_eq!(slider_value_at(999.0, 10.0, 200.0, 0..=100), 100);
+        assert_eq!(slider_value_at(5.0, 0.0, 0.0, 0..=100), 0);
+    }
+
+    #[test]
+    fn ranged_slider() {
+        assert_eq!(slider_value_at(10.0, 10.0, 200.0, 60..=95), 60);
+        assert_eq!(slider_value_at(210.0, 10.0, 200.0, 60..=95), 95);
+        assert_eq!(slider_value_at(110.0, 10.0, 200.0, 60..=95), 78);
+        assert_eq!(slider_value_at(5.0, 0.0, 0.0, 60..=95), 60);
+        assert_eq!(slider_key("home", false, 80, 60..=95), Some(60));
+        assert_eq!(slider_key("end", false, 80, 60..=95), Some(95));
+        assert_eq!(slider_key("left", true, 62, 60..=95), Some(60));
+        assert_eq!(slider_key("right", false, 95, 60..=95), Some(95));
     }
 }

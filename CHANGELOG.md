@@ -5,6 +5,11 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- The battery panel has a **Charge limit** switch on ASUS laptops. While it is on, the battery
+  stops charging at 80%, and a slider sets the limit from 60% to 95%. The shell remembers the
+  switch and the last limit, and sets the limit again at startup and after sleep, because the
+  firmware forgets it.
+
 ## [0.3.2] — 2026-12-16
 
 - Winiri checks for updates: two minutes after it starts and then once a day it asks GitHub for

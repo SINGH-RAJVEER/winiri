@@ -167,10 +167,11 @@ impl PanelKind {
         );
         match self {
             PanelKind::Battery => {
-                let caffeine = s.caffeine.clone();
+                let (caffeine, charge_limit) = (s.caffeine.clone(), s.charge_limit.clone());
                 vec![
                     cx.observe(&power, |p, _, cx| on_change(p, cx)),
                     cx.observe(&caffeine, |_, _, cx| cx.notify()),
+                    cx.observe(&charge_limit, |_, _, cx| cx.notify()),
                 ]
             }
             PanelKind::Volume => vec![cx.observe(&audio, |p, _, cx| on_change(p, cx))],

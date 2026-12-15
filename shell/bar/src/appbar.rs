@@ -71,11 +71,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetClassNameW, GetCursorPos, GetForegroundWindow, GetShellWindow, GetWindowLongPtrW,
     GetWindowRect, KillTimer, PostMessageW, RegisterWindowMessageW, SetTimer, SetWindowLongPtrW,
     SetWindowPos, ShowWindow, GWL_EXSTYLE, GWL_STYLE, HTCLIENT, HWND_TOPMOST, MA_NOACTIVATE,
-    PBT_APMSUSPEND, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
-    SW_HIDE, SW_SHOWNOACTIVATE, WINDOW_EX_STYLE, WINDOW_STYLE, WM_ACTIVATE, WM_APP, WM_DESTROY,
-    WM_DISPLAYCHANGE, WM_DPICHANGED, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NCCALCSIZE, WM_NCDESTROY,
-    WM_NCHITTEST, WM_POWERBROADCAST, WM_TIMER, WM_WINDOWPOSCHANGED, WS_CLIPCHILDREN,
-    WS_CLIPSIBLINGS, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    PBT_APMRESUMEAUTOMATIC, PBT_APMSUSPEND, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_SHOWNOACTIVATE, WINDOW_EX_STYLE, WINDOW_STYLE,
+    WM_ACTIVATE, WM_APP, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_MOUSEACTIVATE,
+    WM_MOUSEMOVE, WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST, WM_POWERBROADCAST, WM_TIMER,
+    WM_WINDOWPOSCHANGED, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_APPWINDOW, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 use winiri_shell_core::config::{BarConfig, BarPosition};
@@ -124,6 +125,8 @@ pub enum NativeEvent {
     GeometryChanged,
     /// Windows is entering system sleep.
     Suspending(std::time::Instant),
+    /// Windows resumed from sleep or hibernation.
+    Resumed,
 }
 
 static EVENTS: OnceLock<async_channel::Sender<NativeEvent>> = OnceLock::new();
@@ -828,6 +831,11 @@ unsafe extern "system" fn subclass_proc(
         WM_POWERBROADCAST if wparam.0 == PBT_APMSUSPEND as usize => {
             if let Some(tx) = EVENTS.get() {
                 let _ = tx.try_send(NativeEvent::Suspending(std::time::Instant::now()));
+            }
+        }
+        WM_POWERBROADCAST if wparam.0 == PBT_APMRESUMEAUTOMATIC as usize => {
+            if let Some(tx) = EVENTS.get() {
+                let _ = tx.try_send(NativeEvent::Resumed);
             }
         }
         WM_DESTROY => {

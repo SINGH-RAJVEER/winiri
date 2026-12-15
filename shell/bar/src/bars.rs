@@ -50,8 +50,10 @@ pub async fn run(
                     .timer(Duration::from_millis(500))
                     .await;
                 while let Ok(event) = events.try_recv() {
-                    if let NativeEvent::Suspending(at) = event {
-                        stop_caffeine_on_suspend(cx, at);
+                    match event {
+                        NativeEvent::Suspending(at) => stop_caffeine_on_suspend(cx, at),
+                        NativeEvent::Resumed => reapply_charge_limit(cx),
+                        _ => {}
                     }
                 }
                 tracing::info!("displays changed");
@@ -67,8 +69,17 @@ pub async fn run(
                 }
             }
             NativeEvent::Suspending(at) => stop_caffeine_on_suspend(cx, at),
+            NativeEvent::Resumed => reapply_charge_limit(cx),
         }
     }
+}
+
+/// The firmware may forget the charge limit across sleep or hibernation.
+fn reapply_charge_limit(cx: &mut AsyncApp) {
+    let _ = cx.update(|cx| {
+        let charge_limit = cx.global::<Services>().charge_limit.clone();
+        charge_limit.update(cx, |charge_limit, cx| charge_limit.reapply(cx));
+    });
 }
 
 fn stop_caffeine_on_suspend(cx: &mut AsyncApp, at: Instant) {
