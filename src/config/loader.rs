@@ -328,12 +328,54 @@ fn watch_includes(
             }
         }
         if let Some(dir) = new_dir {
-            if let Some(w) = watcher.lock().as_mut() {
-                if let Err(e) = w.watch(&dir, RecursiveMode::NonRecursive) {
-                    tracing::warn!("cannot watch {}: {}", dir.display(), e);
-                }
+            let watched = watcher
+                .lock()
+                .as_mut()
+                .map(|w| w.watch(&dir, RecursiveMode::NonRecursive));
+            if let Some(Err(e)) = watched {
+                // The directory may not exist yet (an optional include in a folder made
+                // later). Forget it, so the next reload tries again, and watch the
+                // nearest directory that does exist for the missing one's name: creating
+                // it then triggers that reload.
+                tracing::debug!("cannot watch {} yet: {}", dir.display(), e);
+                state.lock().dirs.remove(&dir);
+                watch_nearest_ancestor(watcher, state, &dir);
             }
         }
+    }
+}
+
+/// Watch the closest existing ancestor of the missing directory `dir`, and listen for
+/// the name of the first missing component below it.
+fn watch_nearest_ancestor(
+    watcher: &Arc<Mutex<Option<RecommendedWatcher>>>,
+    state: &Arc<Mutex<WatchState>>,
+    dir: &Path,
+) {
+    let mut missing = dir;
+    while let Some(parent) = missing.parent() {
+        if parent.as_os_str().is_empty() {
+            return;
+        }
+        if parent.is_dir() {
+            let fresh = {
+                let mut st = state.lock();
+                if let Some(name) = name_key(missing) {
+                    st.names.insert(name);
+                }
+                st.dirs.insert(parent.to_path_buf())
+            };
+            if fresh {
+                if let Some(w) = watcher.lock().as_mut() {
+                    if let Err(e) = w.watch(parent, RecursiveMode::NonRecursive) {
+                        tracing::warn!("cannot watch {}: {}", parent.display(), e);
+                        state.lock().dirs.remove(parent);
+                    }
+                }
+            }
+            return;
+        }
+        missing = parent;
     }
 }
 
@@ -573,6 +615,38 @@ mod include_tests {
             }
             other => panic!("expected the fix to be applied, got {:?}", other),
         }
+        loader.stop_watching();
+    }
+
+    #[test]
+    fn an_include_in_a_folder_made_after_start_is_watched() {
+        let dir = fresh_temp_dir("late_include");
+        let p = write_temp(
+            &dir,
+            "config.kdl",
+            "input { repeat-delay 100 }
+include \"profiles/work.kdl\" optional=true
+",
+        );
+        let mut loader = ConfigLoader::new(p.clone()).with_quiet_period(Duration::from_millis(60));
+        let mut rx = loader.subscribe();
+        loader.start_watching().expect("watch");
+
+        // The folder appears: the root reloads and the folder is watched from then on.
+        std::fs::create_dir(dir.join("profiles")).unwrap();
+        let _ = wait_for(&mut rx, Duration::from_secs(5));
+        // Then the include itself is written: that alone must reach the config.
+        std::fs::write(
+            dir.join("profiles").join("work.kdl"),
+            "input { repeat-rate 42 }
+",
+        )
+        .unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while loader.get_config().input.repeat_rate != 42 && std::time::Instant::now() < deadline {
+            let _ = wait_for(&mut rx, Duration::from_millis(200));
+        }
+        assert_eq!(loader.get_config().input.repeat_rate, 42);
         loader.stop_watching();
     }
 

@@ -69,10 +69,10 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     GetClassNameW, GetCursorPos, GetForegroundWindow, GetShellWindow, GetWindowLongPtrW,
-    GetWindowRect, KillTimer, PostMessageW, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow,
-    GWL_EXSTYLE, GWL_STYLE, HTCLIENT, HWND_TOPMOST, MA_NOACTIVATE, PBT_APMSUSPEND,
-    SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE,
-    SW_SHOWNOACTIVATE, WINDOW_EX_STYLE, WINDOW_STYLE, WM_ACTIVATE, WM_APP, WM_DESTROY,
+    GetWindowRect, KillTimer, PostMessageW, RegisterWindowMessageW, SetTimer, SetWindowLongPtrW,
+    SetWindowPos, ShowWindow, GWL_EXSTYLE, GWL_STYLE, HTCLIENT, HWND_TOPMOST, MA_NOACTIVATE,
+    PBT_APMSUSPEND, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+    SW_HIDE, SW_SHOWNOACTIVATE, WINDOW_EX_STYLE, WINDOW_STYLE, WM_ACTIVATE, WM_APP, WM_DESTROY,
     WM_DISPLAYCHANGE, WM_DPICHANGED, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NCCALCSIZE, WM_NCDESTROY,
     WM_NCHITTEST, WM_POWERBROADCAST, WM_TIMER, WM_WINDOWPOSCHANGED, WS_CLIPCHILDREN,
     WS_CLIPSIBLINGS, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
@@ -94,6 +94,16 @@ const MSG_PANEL: u32 = WM_APP + 0x5A;
 const MSG_FLASH: u32 = WM_APP + 0x5B;
 /// Autohide: the pointer reached the sliver; show the bar.
 const MSG_REVEAL: u32 = WM_APP + 0x5C;
+/// Explorer restarted: register the bar with the new one.
+const MSG_REREGISTER: u32 = WM_APP + 0x5D;
+
+/// The message Explorer broadcasts to every top-level window when it (re)starts.
+/// A restarted Explorer has forgotten every app bar, so without registering again
+/// the bar would lose its reserved space and its full-screen notifications.
+fn taskbar_created() -> u32 {
+    static ID: OnceLock<u32> = OnceLock::new();
+    *ID.get_or_init(|| unsafe { RegisterWindowMessageW(windows::core::w!("TaskbarCreated")) })
+}
 
 /// Autohide timers (`SetTimer` ids on the bar window).
 const TIMER_HIDE: usize = 0x5749_0001;
@@ -715,6 +725,26 @@ unsafe extern "system" fn subclass_proc(
                 ABN_POSCHANGED => post(hwnd, MSG_REPOSITION, 0),
                 ABN_FULLSCREENAPP => post(hwnd, MSG_FULLSCREEN, (lparam.0 != 0) as usize),
                 _ => {}
+            }
+            return LRESULT(0);
+        }
+        _ if msg == taskbar_created() && msg != 0 => {
+            if is_registered(hwnd) {
+                post(hwnd, MSG_REREGISTER, 0);
+            }
+        }
+        MSG_REREGISTER => {
+            // Only a bar that is still meant to be docked; after `remove_all` (quit)
+            // nothing is registered again.
+            if is_registered(hwnd) {
+                remove_registration(hwnd.0 as isize);
+                register(hwnd);
+                state.autohide_registered.set(false);
+                set_autohide_registration(hwnd, state);
+                if !state.hidden_for_fullscreen.get() {
+                    reposition(hwnd, state);
+                }
+                tracing::info!(?hwnd, "Explorer restarted: app bar registered again");
             }
             return LRESULT(0);
         }
