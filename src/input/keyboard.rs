@@ -126,8 +126,13 @@ pub fn modifier(vk: u32) -> u32 {
     }
 }
 /// Security/system chords stay with Windows in both the primary hook and fallback.
+/// Win+L joins them unless Winiri has freed it (see `lock_key`).
 pub fn system_critical(mods: u32, vk: u32) -> bool {
-    matches!((mods, vk), (8, 0x4C | 0x44) | (12, 0x53))
+    match (mods, vk) {
+        (8, 0x4C) => !super::lock_key::win_l_free(),
+        (8, 0x44) | (12, 0x53) => true,
+        _ => false,
+    }
 }
 
 pub struct KeyboardEngine {

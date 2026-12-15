@@ -390,10 +390,7 @@ pub(crate) fn execute(
         SystemAction::LoadConfigFile(path) => request_reload(path.clone()),
         SystemAction::LockSession => {
             #[cfg(not(test))]
-            unsafe {
-                windows::Win32::System::Shutdown::LockWorkStation()
-                    .map_err(|error| format!("LockWorkStation: {error}"))?;
-            }
+            crate::input::lock_key::lock_session()?;
             Ok(())
         }
         SystemAction::PowerOffMonitors | SystemAction::PowerOnMonitors | SystemAction::Suspend => {

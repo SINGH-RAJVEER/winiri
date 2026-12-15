@@ -13,6 +13,7 @@ pub mod keyboard_config;
 pub mod keylayout;
 pub mod keynames;
 pub mod layout_actions;
+pub mod lock_key;
 pub mod low_level_hook;
 pub mod mouse;
 pub mod pointer;

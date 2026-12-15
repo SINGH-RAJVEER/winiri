@@ -67,7 +67,7 @@ common offenders:
 | `Ctrl+Alt+Tab`         | Windows task switcher (accessibility); winiri's `focus-previous` is ``Ctrl+Alt+` `` instead |
 | `Ctrl+Alt+Arrows`      | Intel HD Graphics + AMD Radeon rotation hotkeys (driver-level — winiri can't take them back) |
 | `Win+anything`         | Windows shell reserves the Win modifier      |
-| `Win+L`                | Lock the session (reserved by Windows)       |
+| `Win+L`                | Lock the session, until Setup frees it (below) |
 | `Win+Shift+S`          | Snipping tool screenshot                     |
 | `Win+D`                | Show desktop                                 |
 | `Ctrl+Esc`             | Open Start menu                              |
@@ -85,7 +85,31 @@ If a binding doesn't fire:
    winiri logs a warning at startup when it detects either GPU stack on x86_64.
 
 The default config (`resources/default_config.kdl`) uses `Win+Enter` to lock the session
-and `Win+O` to toggle overview. Windows reserves `Win+L` even when Winiri is running.
+and `Win+O` to toggle overview.
+
+### Win+L
+
+Windows locks the session on `Win+L` before any keyboard hook sees the keys, unless the
+per-user `DisableLockWorkstation` policy is set. While a bind uses Win+L (the default config
+binds `Mod+L` to `focus-column-right`), Winiri sets that policy, and `lock-session` lifts it
+just long enough to lock. Winiri restores the original value when it exits, or at its next
+start if it stopped without restoring it. While Winiri runs, the Lock entry is missing from
+the Ctrl+Alt+Del screen; use `Win+Enter`.
+
+Only administrators can write that policy key, even in your own registry hive. Setup
+runs `winiri.exe system-overrides apply` for the account that installs Winiri, which lets that
+account set values there, and the uninstaller runs `system-overrides revert`. If the log says
+"Win+L stays with Windows", the grant is missing: another account installed Winiri, Winiri
+runs from a portable ZIP, or a standard user entered an administrator's password at the UAC
+prompt (Setup then grants the administrator's account). Run this from an elevated prompt,
+signed in as the account that runs Winiri, then restart Winiri:
+
+```pwsh
+& "C:\Program Files\Winiri\winiri.exe" system-overrides apply
+```
+
+To give Win+L back to Windows without uninstalling, run
+`winiri.exe system-overrides revert` from an elevated prompt, or remove every Win+L bind.
 
 If a Windows scan-code map already sends the physical Windows keys as F24 and F22,
 add `RemappedWin+L { focus-column-right; }` to your `binds` block. This also lets

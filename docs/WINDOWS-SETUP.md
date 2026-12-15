@@ -45,6 +45,9 @@ the registry value kind. Open a new terminal for the PATH change. Existing
 terminals can use the full path to `winiri-ctl.exe`. An existing enabled Winiri Run
 entry is redirected only when its executable is verified as Winiri-owned; arguments
 and registry kind are preserved. Repair and upgrades preserve your startup choice.
+Setup also runs `winiri.exe system-overrides apply` for the installing account, so that
+Winiri can free `Win+L` for its binds while it runs (see TROUBLESHOOTING, "Win+L"). A
+failure there is logged and does not stop setup.
 Unknown existing images or startup targets make setup stop before migration.
 Unknown or modified shortcuts and setup metadata also stop replacement. A
 registered installation must be repaired at its existing location; uninstall it
@@ -54,7 +57,8 @@ before changing directories.
 `WiniriSetup.exe` in the recovery folder. Repair restores missing package files and
 refuses to replace modified files whose bytes no longer match the installation
 receipt. Uninstall removes package-owned files, its PATH entry and the uninstalling
-account's Run entry if it still targets the installed daemon. It preserves
+account's Run entry if it still targets the installed daemon, and runs
+`system-overrides revert` for that account. It preserves
 configuration, logs, snapshots, unknown files and recovery backups.
 
 Recovery folders under `%ProgramData%\Winiri\setup-recovery` contain the setup

@@ -573,7 +573,7 @@ see the full configuration in [default_config.kdl](../resources/default_config.k
 
 | Keys | Action |
 |---|---|
-| Win+H / Win+Right | Focus the adjacent column |
+| Win+H / Win+L (or Win+Right) | Focus the adjacent column |
 | Win+K / Win+J | Focus the window or workspace above / below |
 | Win+Shift+H / Win+Shift+L | Move the focused column left / right |
 | Win+O | Toggle overview |

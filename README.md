@@ -90,7 +90,7 @@ The default Mod key is **Win**, and you can remap shortcuts in your config. Pres
 
 | Key combo | Action |
 | --- | --- |
-| `Win+H` / `Win+Right` | Focus column left / right |
+| `Win+H` / `Win+L` | Focus column left / right (`Win+Right` also works) |
 | `Win+K` / `Win+J` | Focus window or workspace up / down |
 | `Win+Shift+H/L` | Move the focused column left / right |
 | `Win+1..9` | Switch to workspace N |

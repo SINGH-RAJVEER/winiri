@@ -458,6 +458,9 @@ const SYSTEM_CRITICAL_HOTKEYS: &[(u32, u32, &str)] = &[
 /// [`SYSTEM_CRITICAL_HOTKEYS`] denylist.  Pure helper extracted so the test
 /// suite can exercise the filter without touching `RegisterHotKey`.
 fn is_system_critical_hotkey(mods: u32, vk: u32) -> Option<&'static str> {
+    if !crate::input::keyboard::system_critical(mods, vk) {
+        return None;
+    }
     SYSTEM_CRITICAL_HOTKEYS
         .iter()
         .find(|(m, v, _)| *m == mods && *v == vk)
@@ -842,6 +845,8 @@ impl MessageLoop {
         }
         let (mut current_hotkeys, bind_options) = build_hotkey_list(&engine);
         publish_recent_input(&engine, &current_hotkeys);
+        // Before the binds are installed: whether Win+L is free decides whether they keep it.
+        crate::input::lock_key::configure(crate::input::lock_key::binds_win_l(&current_hotkeys));
         let chord_ms = engine.read().unified_grid_chord_ms();
         {
             let mut keys = keyboard::ENGINE.lock();
@@ -931,6 +936,9 @@ impl MessageLoop {
                     unregister_hotkeys(hwnd, &registered_ids);
                     let (new_hotkeys, new_options) = build_hotkey_list(&engine);
                     publish_recent_input(&engine, &new_hotkeys);
+                    crate::input::lock_key::configure(crate::input::lock_key::binds_win_l(
+                        &new_hotkeys,
+                    ));
                     keyboard::ENGINE
                         .lock()
                         .configure(&new_hotkeys, &new_options);
@@ -1023,6 +1031,7 @@ impl MessageLoop {
         unregister_hotkeys(hwnd, &registered_ids);
         crate::ipc::keyboard_notify::shutdown(hwnd);
         crate::input::stop_keyboard_hook();
+        crate::input::lock_key::shutdown();
         crate::input::recent::reset();
         crate::overlay::compositor::detach_message_thread();
         crate::overlay::decor::layer::detach_message_thread();

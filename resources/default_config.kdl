@@ -55,7 +55,8 @@ binds {
     Mod+H     { focus-column-left; }
     Mod+J     { focus-window-or-workspace-down; }
     Mod+K     { focus-window-or-workspace-up; }
-    // Windows reserves Win+L for locking the session.
+    // Win+L reaches Winiri once Setup has run (see TROUBLESHOOTING.md); Win+Return locks.
+    Mod+L     { focus-column-right; }
     Mod+Right { focus-column-right; }
 
     Mod+Shift+H     { move-column-left; }

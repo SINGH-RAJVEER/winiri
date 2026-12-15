@@ -605,6 +605,21 @@ begin
   Removed := True;
 end;
 
+procedure RunSystemOverrides(const Action: String);
+var Code: Integer;
+begin
+  ; { Lets the installing account's Winiri free Win+L for its binds (an administrator-only
+    per-user policy key). Never fatal: without it Win+L keeps locking the session. }
+#ifdef Fixture
+  Log('Fixture: skipping system-overrides ' + Action + '.');
+#else
+  if Exec(ExpandConstant('{app}\winiri.exe'), 'system-overrides ' + Action, '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0) then
+    Log('system-overrides ' + Action + ' done.')
+  else
+    Log('system-overrides ' + Action + ' failed (' + IntToStr(Code) + '); Win+L stays with Windows.');
+#endif
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var Current: TRegistration; RepairCommand, Name: String; I: Integer;
 begin
@@ -637,6 +652,7 @@ begin
     if PathChanged then WriteRegistration(HKLM, EnvironmentKey, 'Path', PathAfter);
     RunChanged := not SameRegistration(RunBefore, RunAfter);
     if RunChanged then WriteRegistration(HKCU, RunKey, 'winiri', RunAfter);
+    RunSystemOverrides('apply');
     Log('Recovery inventory: ' + RecoveryDir);
   end;
   if CurStep = ssDone then Completed := True;
@@ -711,6 +727,7 @@ begin
         WriteRegistration(HKCU, RunKey, 'winiri', Current);
       end;
     end;
+    RunSystemOverrides('revert');
     for I := 0 to PayloadCount - 1 do begin
       Name := PayloadName(I); FileName := ExpandConstant('{app}\') + Name;
       RemoveOwnedFile(FileName, GetIniString('files', Name, '', Receipt));

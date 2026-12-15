@@ -97,6 +97,20 @@ enum OfflineCommand {
         #[arg(value_enum)]
         shell: clap_complete::Shell,
     },
+    /// Let this account's Winiri take over Windows shortcuts that need an administrator's
+    /// consent (Win+L). Setup runs it; run it from an elevated prompt for a portable build.
+    SystemOverrides {
+        #[command(subcommand)]
+        action: SystemOverridesAction,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+enum SystemOverridesAction {
+    /// Allow Winiri to free Win+L for its binds while it runs. Needs an elevated prompt.
+    Apply,
+    /// Undo `apply`, and restore the lock policy if Winiri stopped without restoring it.
+    Revert,
 }
 
 fn offline_command(args: &Args) -> Option<bool> {
@@ -123,6 +137,22 @@ fn offline_command(args: &Args) -> Option<bool> {
                 &mut std::io::stdout(),
             );
             Some(true)
+        }
+        OfflineCommand::SystemOverrides { action } => {
+            let result = match action {
+                SystemOverridesAction::Apply => winiri::input::lock_key::apply_system_overrides(),
+                SystemOverridesAction::Revert => winiri::input::lock_key::revert_system_overrides(),
+            };
+            match result {
+                Ok(report) => {
+                    println!("{report}");
+                    Some(true)
+                }
+                Err(error) => {
+                    eprintln!("{error:#}");
+                    Some(false)
+                }
+            }
         }
     }
 }

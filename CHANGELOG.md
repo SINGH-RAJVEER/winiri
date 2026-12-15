@@ -5,6 +5,13 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- `Win+L` works in Winiri binds. Windows locks the session on Win+L before any keyboard hook
+  sees it, so while a bind uses Win+L, Winiri sets the per-user `DisableLockWorkstation` policy
+  and restores it on exit. `lock-session` still locks. Setup runs the new
+  `winiri system-overrides apply` to let the installing account write that administrator-only
+  policy, and the uninstaller reverts it. The default config binds `Mod+L` to
+  `focus-column-right`, as niri does.
+
 ## [0.3.0] — 2026-12-15
 
 Winiri now installs for all users under Program Files, and the status bar gains a system tray
