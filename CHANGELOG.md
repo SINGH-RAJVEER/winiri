@@ -5,6 +5,18 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.3.5] — 2026-12-16
+
+- Windows tile properly around fullscreen video again. With the taskbar autohidden, a window that
+  only fills the monitor (maximized to the edges, a full-width column, or an app that reopens at
+  that size) was taken for an application gone fullscreen: its column was held at view width, its
+  neighbours were pushed a view away, and it never left. Only a window without a title bar (video
+  in a browser, a player, a game) counts as fullscreen now, and it leaves fullscreen when its title
+  bar comes back.
+- The autohidden bar shows when the pointer reaches its edge even while another topmost window
+  (the overview, an always-on-top app, an overlay) covers it. A maximized window no longer counts
+  as a full-screen app, so it no longer hides the bar.
+
 ## [0.3.4] — 2026-12-16
 
 - The battery panel shows the charging power in watts while the battery charges, updated every

@@ -5737,7 +5737,7 @@ checksum = "d6bbff5f0aada427a1e5a6da5f1f98158182f26556f345ac9e04d36d0ebed650"
 
 [[package]]
 name = "winiri-shell"
-version = "0.3.4"
+version = "0.3.5"
 dependencies = [
  "anyhow",
  "async-channel 2.5.0",
@@ -5752,7 +5752,7 @@ dependencies = [
 
 [[package]]
 name = "winiri-shell-core"
-version = "0.3.4"
+version = "0.3.5"
 dependencies = [
  "anyhow",
  "async-channel 2.5.0",
