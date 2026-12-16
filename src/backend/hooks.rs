@@ -520,6 +520,9 @@ struct SizeClass {
     zoomed: bool,
     /// The window is as big as the monitor it is on (a video player, F11 in a browser).
     covers_monitor: bool,
+    /// The window has a title bar.  An application going fullscreen drops it; one that is
+    /// only as big as its monitor (maximized where the taskbar hides itself) keeps it.
+    titled: bool,
 }
 
 /// The size class last seen of each window the engine tracks.
@@ -555,6 +558,23 @@ fn application_changed_size_class(now: SizeClass, own_frame_covers: bool) -> boo
 /// How far (in pixels) the edges of a window may be from the edges of its monitor for the window
 /// to count as covering it: the frames of some applications are a pixel off.
 const COVER_TOLERANCE_PX: i32 = 3;
+
+/// True when a window with this style has a title bar (`WS_CAPTION`: both its border bits).
+/// Fullscreen applications (a video in a browser, a player, a game) and winiri's own fullscreen
+/// take it away; a window that only fills its monitor, maximized where the taskbar hides
+/// itself, keeps it.
+pub fn style_has_title_bar(style: u32) -> bool {
+    let caption = windows::Win32::UI::WindowsAndMessaging::WS_CAPTION.0;
+    style & caption == caption
+}
+
+/// True when `hwnd` has a title bar (see [`style_has_title_bar`]).  A window that is gone has
+/// none.
+pub fn has_title_bar(hwnd: isize) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{GetWindowLongW, GWL_STYLE};
+    let style = unsafe { GetWindowLongW(HWND(hwnd as *mut std::ffi::c_void), GWL_STYLE) } as u32;
+    style_has_title_bar(style)
+}
 
 /// True when the visible frame `frame` is the size and place of `monitor` (within a few pixels).
 /// A window that is bigger than its monitor, or only most of it, does not cover it.
@@ -602,6 +622,7 @@ fn detect_size_class_change(backend: &BackendHandle, hwnd: HWND, own_echo: bool)
         let now = SizeClass {
             zoomed,
             covers_monitor: covers,
+            titled: has_title_bar(hwnd_isize),
         };
         if own_frame_covers.is_some_and(|own| !application_changed_size_class(now, own)) {
             seen.insert(hwnd_isize, now);
@@ -696,10 +717,12 @@ mod tests {
         let plain = SizeClass {
             zoomed: false,
             covers_monitor: false,
+            titled: true,
         };
         let covering = SizeClass {
             zoomed: false,
             covers_monitor: true,
+            titled: false,
         };
         // winiri moved a tile and the window is a tile: its own doing.
         assert!(!application_changed_size_class(
@@ -728,8 +751,27 @@ mod tests {
         let zoomed = SizeClass {
             zoomed: true,
             covers_monitor: false,
+            titled: true,
         };
         assert!(application_changed_size_class(zoomed, false));
+    }
+
+    #[test]
+    fn only_a_window_with_both_caption_bits_has_a_title_bar() {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            WS_BORDER, WS_CAPTION, WS_OVERLAPPEDWINDOW, WS_POPUP, WS_THICKFRAME, WS_VISIBLE,
+        };
+        // A normal window, and one maximized where the taskbar hides itself.
+        assert!(style_has_title_bar(WS_OVERLAPPEDWINDOW.0 | WS_VISIBLE.0));
+        // Chrome, Firefox and video players drop the caption for fullscreen video.
+        assert!(!style_has_title_bar(
+            (WS_OVERLAPPEDWINDOW.0 & !WS_CAPTION.0) | WS_VISIBLE.0
+        ));
+        assert!(!style_has_title_bar(WS_POPUP.0 | WS_VISIBLE.0));
+        // A thin border alone (half of WS_CAPTION) is no title bar.
+        assert!(!style_has_title_bar(
+            WS_POPUP.0 | WS_BORDER.0 | WS_THICKFRAME.0
+        ));
     }
 
     #[test]

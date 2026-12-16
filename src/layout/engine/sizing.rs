@@ -112,6 +112,11 @@ pub(super) struct SizingState {
     pub own_rect_beside_monitor: bool,
     /// The window has been fullscreen for a while.
     pub fullscreen_settled: bool,
+    /// The window has a title bar.  A window that covers its monitor with one is maximized
+    /// where the taskbar hides itself (or opened as big as its monitor), not fullscreen.
+    pub titled: bool,
+    /// The window is fullscreen because its application made it so (a video, F11).
+    pub fullscreen_by_app: bool,
 }
 
 /// What to do about a window that reports its size class.
@@ -147,14 +152,14 @@ pub(super) fn size_reaction(
     if let Some(wanted) = state.unzoom_pending {
         return SizeReaction::SetMaximized(wanted);
     }
-    if covers_monitor && !state.fullscreen && !state.own_rect_covers {
+    if covers_monitor && !state.titled && !state.fullscreen && !state.own_rect_covers {
         return SizeReaction::EnterFullscreen;
     }
-    if !covers_monitor
-        && state.fullscreen
-        && state.fullscreen_settled
-        && !state.own_rect_beside_monitor
-    {
+    // An application that left fullscreen gets its title bar back, even when the window stays
+    // as big as its monitor.  winiri's own fullscreen is left only when the window shrinks: an
+    // application may put its caption back on a window winiri took it from.
+    let left = !covers_monitor || (state.titled && state.fullscreen_by_app);
+    if left && state.fullscreen && state.fullscreen_settled && !state.own_rect_beside_monitor {
         return SizeReaction::LeaveFullscreen;
     }
     SizeReaction::Nothing
@@ -1129,6 +1134,8 @@ impl TilingEngine {
                 .fullscreen_since
                 .get(&window_id)
                 .map_or(true, |since| since.elapsed() >= FULLSCREEN_SETTLE),
+            titled: crate::backend::hooks::has_title_bar(hwnd),
+            fullscreen_by_app: self.app_fullscreen.contains(&window_id),
         };
         match size_reaction(zoomed, covers_monitor, state) {
             SizeReaction::Nothing => {}
@@ -1188,9 +1195,11 @@ impl TilingEngine {
             backend.restore_window_async(hwnd);
             return;
         }
+        // A window that opens with its title bar as big as its monitor (a browser or Explorer
+        // remembering the size it had in a full-width column) is a tile like any other.
         let covers = self.monitors.get(&output).map_or(false, |m| {
             crate::backend::hooks::covers_monitor(frame, m.bounds)
-        });
+        }) && !crate::backend::hooks::has_title_bar(hwnd);
         if covers
             && backend.display_change_deadline().is_none()
             && !self.effective_fullscreen(window_id)
@@ -1354,6 +1363,43 @@ mod tests {
             ..fullscreen
         };
         assert_eq!(size_reaction(false, false, fresh), SizeReaction::Nothing);
+    }
+
+    #[test]
+    fn a_window_with_a_title_bar_that_covers_its_monitor_is_not_fullscreen() {
+        // Maximized to the edges, or a full-width column, where the taskbar hides itself: the
+        // work area is the monitor.  Such a window is a tile, and its neighbours tile beside it.
+        let titled = SizingState {
+            titled: true,
+            ..SizingState::default()
+        };
+        assert_eq!(size_reaction(false, true, titled), SizeReaction::Nothing);
+    }
+
+    #[test]
+    fn an_application_that_puts_its_title_bar_back_has_left_fullscreen() {
+        let video = SizingState {
+            fullscreen: true,
+            fullscreen_settled: true,
+            fullscreen_by_app: true,
+            ..SizingState::default()
+        };
+        assert_eq!(size_reaction(false, true, video), SizeReaction::Nothing);
+        // Escape in the browser: the caption comes back while the window still fills the monitor.
+        let back = SizingState {
+            titled: true,
+            ..video
+        };
+        assert_eq!(
+            size_reaction(false, true, back),
+            SizeReaction::LeaveFullscreen
+        );
+        // winiri's own fullscreen is left only when the window shrinks, whatever its caption.
+        let own = SizingState {
+            fullscreen_by_app: false,
+            ..back
+        };
+        assert_eq!(size_reaction(false, true, own), SizeReaction::Nothing);
     }
 
     #[test]
