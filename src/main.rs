@@ -362,6 +362,17 @@ async fn run(args: Args) -> Result<()> {
             false
         }
     };
+    // A config written by a version before Win+L was freed carries the old "Windows reserves
+    // Win+L" comment and no `Mod+L` bind, so an upgrade leaves Win+L bound to nothing once
+    // Setup frees it. Swap that comment for the bind (the same edit the release notes give
+    // users by hand), before the config is read below.
+    let migrated_win_l = match selected_config.migrate_win_l() {
+        Ok(migrated) => migrated,
+        Err(e) => {
+            warn!("Could not migrate the config for Win+L: {}", e);
+            false
+        }
+    };
     let config_path = selected_config.path;
 
     // A config with errors is not loaded (niri does the same): winiri starts with its defaults
@@ -374,6 +385,17 @@ async fn run(args: Args) -> Result<()> {
             0,
         )
     });
+    if migrated_win_l {
+        info!("Updated {} so Win+L focuses the column to the right", config_path.display());
+        pending_balloon = Some((
+            "winiri: Win+L".to_string(),
+            format!(
+                "Updated {} to bind Win+L to focus-column-right.",
+                config_path.display()
+            ),
+            0,
+        ));
+    }
     // What an event-stream client that connects later is told about this load.
     let startup_warnings = startup_decoded.warning_count() as u32;
     let mut startup_error: Option<String> = None;

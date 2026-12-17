@@ -5,6 +5,12 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- A config created before Win+L was freed keeps the old `// Windows reserves Win+L ...` comment
+  and no `Mod+L` bind, so an upgrade left Win+L bound to nothing once Setup freed it for Winiri.
+  Winiri now swaps that comment for the `Mod+L { focus-column-right; }` bind on its next start,
+  the same edit the release notes gave by hand. Configs that already mention `Mod+L` are never
+  touched.
+
 ## [0.3.5] — 2026-12-16
 
 - Windows tile properly around fullscreen video again. With the taskbar autohidden, a window that
