@@ -10,6 +10,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   Winiri now swaps that comment for the `Mod+L { focus-column-right; }` bind on its next start,
   the same edit the release notes gave by hand. Configs that already mention `Mod+L` are never
   touched.
+- The default config now enables the `workspace-switch` (vertical slide) animation, matching the
+  horizontal one. Up/down moves between workspaces slide instead of jumping; set
+  `workspace-switch { off; }` for instant switches.
 
 ## [0.3.5] — 2026-12-16
 

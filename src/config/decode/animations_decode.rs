@@ -390,6 +390,23 @@ include \"part.kdl\"",
     }
 
     #[test]
+    fn shipped_default_config_enables_the_workspace_switch_slide() {
+        let d = decode_text(crate::config::DEFAULT_CONFIG, "", None);
+        assert!(d.issues.is_empty(), "{:?}", d.issues);
+        assert!(
+            matches!(
+                d.config.animations.workspace_kind(),
+                AnimationKind::Easing {
+                    duration_ms: 200,
+                    curve: Easing::CubicOut
+                }
+            ),
+            "the shipped default should slide workspace switches, got {:?}",
+            d.config.animations.workspace_kind()
+        );
+    }
+
+    #[test]
     fn parity_four_coordinate_bezier_is_decoded_and_sampled_as_identity() {
         let cfg = decode_animations(
             "horizontal-view-movement { duration-ms 1000; curve \"cubic-bezier\" 0 0 1 1; };",

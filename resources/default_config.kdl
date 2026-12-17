@@ -27,7 +27,10 @@ animations {
         duration-ms 200
         curve "ease-out-cubic"
     }
-    workspace-switch { off; }
+    workspace-switch {
+        duration-ms 200
+        curve "ease-out-cubic"
+    }
     window-movement { off; }
     window-resize { off; }
     window-open { off; }

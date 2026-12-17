@@ -408,8 +408,10 @@ The older forms work too: `class-name "x"` directly in the rule and
 ### `animations {}`
 
 Use `horizontal-view-movement` to set the animation for keyboard scrolling, focus reveals, and
-gesture settling. The shipped configuration enables this effect. Set `horizontal-view-movement
-{ off; }` for instant keyboard scrolling and focus reveals. `off` disables all animations.
+gesture settling, and `workspace-switch` for the vertical slide when you move between workspaces.
+The shipped configuration enables both effects. Set `horizontal-view-movement { off; }` for
+instant keyboard scrolling and focus reveals, or `workspace-switch { off; }` for instant
+workspace switches. `off` disables all animations.
 
 ### `overview {}`
 
