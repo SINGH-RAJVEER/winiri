@@ -5,6 +5,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.3.6] — 2026-12-19
+
 - A config created before Win+L was freed keeps the old `// Windows reserves Win+L ...` comment
   and no `Mod+L` bind, so an upgrade left Win+L bound to nothing once Setup freed it for Winiri.
   Winiri now swaps that comment for the `Mod+L { focus-column-right; }` bind on its next start,
