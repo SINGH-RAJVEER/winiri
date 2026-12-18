@@ -386,7 +386,10 @@ async fn run(args: Args) -> Result<()> {
         )
     });
     if migrated_win_l {
-        info!("Updated {} so Win+L focuses the column to the right", config_path.display());
+        info!(
+            "Updated {} so Win+L focuses the column to the right",
+            config_path.display()
+        );
         pending_balloon = Some((
             "winiri: Win+L".to_string(),
             format!(

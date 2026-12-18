@@ -101,7 +101,10 @@ impl ConfigPath {
                 .unwrap_or(line)
         }
         let lines: Vec<&str> = text.split_inclusive('\n').collect();
-        let Some(idx) = lines.iter().position(|line| body(line).trim() == OLD_COMMENT) else {
+        let Some(idx) = lines
+            .iter()
+            .position(|line| body(line).trim() == OLD_COMMENT)
+        else {
             return Ok(false);
         };
         // Never pile a bind onto a config that already binds Win+L some other way.
@@ -262,7 +265,10 @@ mod tests {
         };
         std::fs::write(&cfg.path, OLD_BINDS).unwrap();
 
-        assert!(cfg.migrate_win_l().unwrap(), "the old comment should trigger a migration");
+        assert!(
+            cfg.migrate_win_l().unwrap(),
+            "the old comment should trigger a migration"
+        );
 
         let text = std::fs::read_to_string(&cfg.path).unwrap();
         assert!(
@@ -318,7 +324,9 @@ mod tests {
         .unwrap();
         assert!(!already.migrate_win_l().unwrap());
         assert!(
-            std::fs::read_to_string(&already.path).unwrap().contains("Windows reserves Win+L"),
+            std::fs::read_to_string(&already.path)
+                .unwrap()
+                .contains("Windows reserves Win+L"),
             "an already-bound config must not be touched"
         );
 
@@ -329,9 +337,12 @@ mod tests {
         };
         std::fs::write(&explicit.path, OLD_BINDS).unwrap();
         assert!(!explicit.migrate_win_l().unwrap());
-        assert!(!ConfigPath { path: dir.join("missing.kdl"), explicit: false }
-            .migrate_win_l()
-            .unwrap());
+        assert!(!ConfigPath {
+            path: dir.join("missing.kdl"),
+            explicit: false
+        }
+        .migrate_win_l()
+        .unwrap());
     }
 
     #[test]
