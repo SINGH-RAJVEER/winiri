@@ -539,7 +539,7 @@ unsafe extern "system" fn keyboard_hook_callback(
     }
     let mut decision = crate::input::keyboard::ENGINE
         .lock()
-        .event_for_surface(vk, pressed, now, kb.time, settings);
+        .event_for_surface(vk, pressed, now, settings);
     let mods = crate::input::keyboard::ENGINE.lock().modifiers();
     let double_alt =
         DOUBLE_ALT
@@ -556,11 +556,7 @@ unsafe extern "system" fn keyboard_hook_callback(
         crate::input::dispatch::send_work(Box::new(move || crate::input::shell_keys::emit(key)));
     }
     if let Some(action) = decision.action {
-        if decision.chorded {
-            crate::input::dispatch::send_chorded(action);
-        } else if vk == super::keyboard::VK_RETURN
-            && mods == 0
-            && action == super::Action::OverviewSelect
+        if vk == super::keyboard::VK_RETURN && mods == 0 && action == super::Action::OverviewSelect
         {
             let mut cursor = POINT::default();
             if windows::Win32::UI::WindowsAndMessaging::GetPhysicalCursorPos(&mut cursor).is_ok() {

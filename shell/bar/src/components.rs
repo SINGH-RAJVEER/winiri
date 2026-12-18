@@ -105,6 +105,29 @@ pub fn switch(
     on: bool,
     on_toggle: impl Fn(bool, &mut App) + 'static,
 ) -> Stateful<Div> {
+    switch_row(theme, id, focus, label, on).on_click(move |_, _, cx| on_toggle(!on, cx))
+}
+
+/// A switch that shows its current value while unavailable.
+pub fn disabled_switch(
+    theme: &Theme,
+    id: impl Into<ElementId>,
+    focus: &FocusHandle,
+    label: impl Into<SharedString>,
+    on: bool,
+) -> Stateful<Div> {
+    switch_row(theme, id, focus, label, on)
+        .text_color(theme.fg_dim)
+        .cursor_default()
+}
+
+fn switch_row(
+    theme: &Theme,
+    id: impl Into<ElementId>,
+    focus: &FocusHandle,
+    label: impl Into<SharedString>,
+    on: bool,
+) -> Stateful<Div> {
     let knob = px(12.);
     let track = div()
         .flex_none()
@@ -127,7 +150,6 @@ pub fn switch(
         }));
     control(theme, id, focus)
         .justify_between()
-        .on_click(move |_, _, cx| on_toggle(!on, cx))
         .child(div().child(label.into()))
         .child(track)
 }

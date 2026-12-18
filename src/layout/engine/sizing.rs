@@ -146,7 +146,7 @@ pub(super) fn size_reaction(
         // niri: an application that maximizes itself is maximized to the edges (and asked
         // again, a window that is maximized to the edges gets back to its tile).
         return SizeReaction::RestoreNatively {
-            wants_maximized: !state.maximized_edges,
+            wants_maximized: state.unzoom_pending.unwrap_or(!state.maximized_edges),
         };
     }
     if let Some(wanted) = state.unzoom_pending {
@@ -253,6 +253,47 @@ impl TilingEngine {
                 SizingMode::Normal
             },
         );
+    }
+
+    /// An explicit width replaces edge maximization. The caller sets the new
+    /// width on the same column and applies layout once, with both changes.
+    pub(super) fn prepare_column_width_change(
+        &mut self,
+        (output, workspace, column): (OutputId, i32, usize),
+    ) -> bool {
+        let Some(column) = self
+            .monitors
+            .get(&output)
+            .and_then(|monitor| monitor.workspaces.get(&workspace))
+            .and_then(|strip| strip.columns.get(column))
+        else {
+            return false;
+        };
+        if column
+            .tiles
+            .iter()
+            .any(|tile| self.fullscreen_windows.contains(&tile.window_id))
+        {
+            return false;
+        }
+        let mut unmaximized = Vec::new();
+        for tile in &column.tiles {
+            let window = tile.window_id;
+            // If a native restore is still in flight, its completion must
+            // reapply the new width instead of entering edge maximization.
+            if let Some(wanted) = self.unzoom_pending.get_mut(&window) {
+                *wanted = false;
+            }
+            if self.maximized_edges.remove(&window) {
+                self.restore_to_floating.remove(&window);
+                unmaximized.push(window);
+            }
+            self.slot_forced.remove(&window);
+        }
+        for window in unmaximized {
+            self.invalidate_sizing_geometry(window);
+        }
+        true
     }
 
     /// Record inheritance without native effects. The caller must finish recording its
@@ -2138,6 +2179,131 @@ mod tests {
         assert_eq!(engine.unzoom_pending.get(&two), Some(&false));
         engine.window_size_class_changed(two, false, false, &be());
         assert!(!engine.is_maximized_to_edges(two));
+    }
+
+    #[test]
+    fn width_presets_resize_a_tiled_window_after_native_maximization() {
+        let mut engine = with_three_windows();
+        let backend = be();
+        let window = WindowId::new(2);
+        let location = engine.locate_window(window).unwrap();
+        engine.sync_os_foreground(window, &backend);
+        let (output, _, _) = location;
+        let width = |engine: &TilingEngine| {
+            let monitor = engine.monitors.get(&output).unwrap();
+            let config = engine.effective_config(output);
+            let work = TilingEngine::tiling_work_rect(monitor, config);
+            let positions = engine.calculate_positions(monitor.workspace().unwrap(), work, config);
+            let modes = engine.sizing_draw_modes(&HashSet::from([window]));
+            TilingEngine::apply_sizing_states(
+                positions,
+                &modes,
+                work,
+                monitor.work_area,
+                monitor.bounds,
+            )
+            .into_iter()
+            .find(|(id, _)| *id == window)
+            .unwrap()
+            .1
+            .size
+            .w
+        };
+        let config = crate::config::Config::default_config();
+        let action = config
+            .binds
+            .hotkeys
+            .iter()
+            .find(|binding| binding.key == "R" && binding.modifiers == ["Mod"])
+            .and_then(|binding| binding.parse_action())
+            .unwrap();
+        // Windows reports the native maximize, then the restore requested by winiri.
+        engine.window_size_class_changed(window, true, false, &backend);
+        engine.window_size_class_changed(window, false, false, &backend);
+        assert!(engine.is_maximized_to_edges(window));
+        let maximized_width = width(&engine);
+        assert_eq!(maximized_width, 1920);
+
+        let engine = std::sync::Arc::new(parking_lot::RwLock::new(engine));
+        let quit = std::sync::Arc::new(parking_lot::Mutex::new(None));
+        let cycle = || {
+            crate::backend::message_loop::perform_action_on(
+                &action,
+                &engine,
+                &backend,
+                &quit,
+                Some(window.as_isize()),
+            )
+        };
+        cycle();
+        let first_width = width(&engine.read());
+        assert!(first_width < maximized_width);
+        assert!(!engine.read().is_maximized_to_edges(window));
+        assert_eq!(engine.read().locate_window(window), Some(location));
+
+        engine
+            .write()
+            .window_size_class_changed(window, false, false, &backend);
+        assert!(!engine.read().is_maximized_to_edges(window));
+        cycle();
+        assert!(width(&engine.read()) > first_width);
+    }
+
+    #[test]
+    fn explicit_width_replaces_edge_maximization_for_all_tabs() {
+        let mut engine = with_two_tabs();
+        let backend = be();
+        let one = WindowId::new(1);
+        let two = WindowId::new(2);
+        engine.set_maximized_to_edges(one, true, &backend);
+        assert!(engine.is_maximized_to_edges(two));
+
+        engine.set_window_width_for(two, SizeChange::SetFixed(700), &backend);
+        for window in [one, two] {
+            assert_eq!(engine.window_sizing_mode(window), SizingMode::Normal);
+            assert!(!engine.is_maximized_to_edges(window));
+        }
+        assert!(!column_of(&engine, 1).maximized);
+        assert_eq!(column_of(&engine, 1).width_fixed_logical, Some(700.0));
+        assert!(engine.slot_forced.is_empty());
+    }
+
+    #[test]
+    fn width_presets_supersede_a_pending_native_restore() {
+        let mut engine = with_three_windows();
+        let backend = be();
+        let window = WindowId::new(2);
+        engine.sync_os_foreground(window, &backend);
+        engine.window_size_class_changed(window, true, false, &backend);
+        assert_eq!(engine.unzoom_pending.get(&window), Some(&true));
+
+        engine.switch_preset_column_width(true, &backend);
+        let preset = column_of(&engine, 2).preset_idx;
+        assert!(preset.is_some());
+        // More native reports can arrive before the restore completes.
+        engine.window_size_class_changed(window, true, false, &backend);
+        engine.window_size_class_changed(window, false, false, &backend);
+        assert!(!engine.is_maximized_to_edges(window));
+        assert!(engine.unzoom_pending.is_empty());
+        assert_eq!(column_of(&engine, 2).preset_idx, preset);
+    }
+
+    #[test]
+    fn width_commands_keep_fullscreen_and_its_saved_column_width() {
+        let mut engine = with_three_windows();
+        let backend = be();
+        let window = WindowId::new(2);
+        engine.sync_os_foreground(window, &backend);
+        let original = column_of(&engine, 2).width;
+        engine.toggle_fullscreen_for(window, &backend);
+        engine.switch_preset_column_width(true, &backend);
+        engine.set_window_width_for(window, SizeChange::SetFixed(700), &backend);
+
+        assert!(engine.is_fullscreen(window));
+        assert!(column_of(&engine, 2).sizing_forced);
+        assert!(engine.slot_forced.contains(&window));
+        engine.toggle_fullscreen_for(window, &backend);
+        assert_eq!(column_of(&engine, 2).width, original);
     }
 
     #[test]

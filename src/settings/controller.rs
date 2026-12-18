@@ -15,6 +15,8 @@ pub struct RuntimeIdentity {
     pub config_error: Option<String>,
     #[serde(default)]
     pub config_revision: u64,
+    #[serde(default)]
+    pub update_available: bool,
 }
 
 pub fn normalized_path(path: &Path) -> String {
@@ -121,17 +123,24 @@ pub async fn request(message: &IpcMessage, expected_pid: Option<u32>) -> Result<
     .await
 }
 
-/// Ask the running manager to look for a new release; it answers in a notification.
-pub async fn check_for_updates(pid: u32) -> Result<String> {
+pub async fn request_update(pid: u32, install: bool) -> Result<String> {
     request(
         &IpcMessage::RunAction {
-            name: "check-for-updates".into(),
+            name: if install {
+                "install-update"
+            } else {
+                "check-for-updates"
+            }
+            .into(),
             args: Vec::new(),
             quoted: Vec::new(),
         },
         Some(pid),
     )
     .await?;
+    if install {
+        return Ok("Update requested. Winiri will report progress in a notification.".into());
+    }
     Ok("Winiri is checking for updates and will say what it finds in a notification.".into())
 }
 
@@ -554,6 +563,7 @@ mod tests {
         .unwrap();
 
         let identity: RuntimeIdentity = serde_json::from_value(value).unwrap();
+        assert!(!identity.update_available);
         assert_eq!(identity.pid, std::process::id());
         assert_eq!(identity.version, "fixture-build");
         assert_eq!(
@@ -947,6 +957,7 @@ mod tests {
             config_failed: false,
             config_error: None,
             config_revision: 0,
+            update_available: false,
         };
         assert!(verify_identity(
             &id,

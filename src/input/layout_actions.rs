@@ -2,13 +2,7 @@
 use super::{Action, WorkspaceRef};
 use crate::utils::WindowId;
 
-/// A winiri-extension diagonal grid step (unified XY grid, `layout { unified-grid }`).
-///
-/// `unified-grid` gives a monitor one horizontal camera shared by every workspace
-/// row, which makes the desktop a single XY grid that can be traversed diagonally.
-/// A grid action is one row up or down (`Vertical`) and one column position left or
-/// right (`Right`) applied as **one** motion. With the mode off each one falls back to
-/// the sequential vertical-then-horizontal niri actions.
+/// A vertical step followed by a horizontal step.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct GridAction {
     /// `true` for one workspace row up, `false` for one row down.
@@ -45,7 +39,7 @@ impl GridAction {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct GridPan {
-    /// `true` scrolls the shared camera right, `false` left.
+    /// `true` scrolls the current workspace right, `false` left.
     pub right: bool,
     /// `true` moves one workspace row down, `false` one row up.
     pub down: bool,
@@ -625,8 +619,6 @@ fn parse_known(name: &str, args: &[String], quoted: &[bool]) -> Option<Action> {
         "unset-workspace-name" if empty => Some(Action::WorkspaceAction(W::UnsetName {
             workspace: w.workspace,
         })),
-        // winiri extension: the unified-grid diagonal steps. Unit actions, like niri's
-        // own directional actions.
         "focus-up-left" => simple(Action::Grid(GridAction::new(true, false, false))),
         "focus-up-right" => simple(Action::Grid(GridAction::new(true, true, false))),
         "focus-down-left" => simple(Action::Grid(GridAction::new(false, false, false))),
@@ -635,8 +627,6 @@ fn parse_known(name: &str, args: &[String], quoted: &[bool]) -> Option<Action> {
         "move-window-up-right" => simple(Action::Grid(GridAction::new(true, true, true))),
         "move-window-down-left" => simple(Action::Grid(GridAction::new(false, false, true))),
         "move-window-down-right" => simple(Action::Grid(GridAction::new(false, true, true))),
-        // winiri extension: the unified-grid diagonal pan (touchpad two-finger scroll or a
-        // wheel that carries both axes).
         "pan-up-left" => simple(Action::GridPan(GridPan::new(false, false))),
         "pan-up-right" => simple(Action::GridPan(GridPan::new(true, false))),
         "pan-down-left" => simple(Action::GridPan(GridPan::new(false, true))),

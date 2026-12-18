@@ -297,6 +297,22 @@ pub fn init(cx: &mut App, store: &Entity<Store>, banners: BannerSlot) {
     };
     let (audio, brightness) = (services.audio.clone(), services.brightness.clone());
     let notifications = services.notifications.clone();
+    cx.observe(&services.power, |power, cx| {
+        let Some(state) = power.read(cx).state() else {
+            return;
+        };
+        let on_ac = state.on_ac;
+        let charging = state
+            .battery
+            .as_ref()
+            .filter(|b| b.charging)
+            .map(|b| b.percent);
+        let limit = cx.global::<Services>().charge_limit.clone();
+        limit.update(cx, |limit, cx| limit.power_changed(on_ac, charging, cx));
+    })
+    .detach();
+    cx.observe(&services.charge_limit, |_, cx| sync(cx))
+        .detach();
     cx.set_global(services);
     sync(cx);
     cx.observe(store, |_, cx| sync(cx)).detach();
@@ -334,7 +350,9 @@ fn sync(cx: &mut App) {
     };
     let needs = config_needs.union(services.panel_needs);
     let s = clone_handles(services);
-    want(&s.power, needs.wants(ProviderKind::Power), cx);
+    let limit = s.charge_limit.read(cx);
+    let enforce = limit.available() && limit.enabled();
+    want(&s.power, enforce || needs.wants(ProviderKind::Power), cx);
     want(&s.audio, needs.wants(ProviderKind::Audio), cx);
     want(&s.network, needs.wants(ProviderKind::Network), cx);
     want(&s.bluetooth, needs.wants(ProviderKind::Bluetooth), cx);

@@ -278,14 +278,12 @@ niri's `trackpoint`, `trackball`, `tablet`, `xkb`, `track-layout`, `mod-key-nest
 | `border { width N; active-color "#rrggbb"; inactive-color; urgent-color; off; radius N }` | `width 0` or `off` turns it off; `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `accent` |
 | `focus-ring { width N; active-color; inactive-color; gap N; off }` | |
 | `shadow { on; softness N; spread N; offset x= y=; color; inactive-color; draw-behind-window }` | winiri paints the shadow on its own overlay layer |
-| `depth { on; lift N; light-edge false; motion false; overview false }` | **winiri extension.** 3D depth: every window floats on a soft shadow and the focused one higher (`lift` 0.25-3 scales it); solid borders and the focus ring are lit from above; windows sink back while a workspace slides (animations on); overview rows away from the current one recede when unified grid is off. A `depth {}` block turns it on unless it says `off`; `depth on` / `depth false` work as flags. Off by default |
+| `depth { on; lift N; light-edge false; motion false; overview false }` | **winiri extension.** 3D depth: every window floats on a soft shadow and the focused one higher (`lift` 0.25-3 scales it); solid borders and the focus ring are lit from above; windows sink back while a workspace slides (animations on); overview rows away from the current one recede. A `depth {}` block turns it on unless it says `off`; `depth on` / `depth false` work as flags. Off by default |
 | `column-width N`, `column-width-mode "proportional"` or `"fixed"`, `max-visible-columns N`, `scroll-step N` | winiri's column sizing |
 | `dim-unfocused 0.92`, `strip-frame`, `snap-on-drag`, `snap-threshold-px N`, `smart-borders`, `status-bar` | |
 | `hide-caption-buttons` / `hide-caption-buttons false` | **winiri extension.** On by default. Takes the minimize, maximize and close buttons (and the system menu) off the native title bar of tiled windows; the title bar stays. Floating and minimized windows get them back, and so does every window when Winiri exits. Apps that draw their own title bar (Chromium, Electron, Windows Terminal, WinUI) keep their buttons. Also in Settings: Layout → Title bars |
 | `workspace-indicator` / `workspace-indicator false` | **winiri extension.** Off by default. After a workspace switch, shows the workspace's name (or "Workspace N") in a box at the top centre of the focused monitor for about 1.5 s. The shell's bar appears briefly on a switch either way |
 | `hide-method "hide"` or `"cloak"` | how the windows of other workspaces are hidden |
-| `unified-grid` / `unified-grid true` / `unified-grid false` | **winiri extension.** One horizontal camera shared by every workspace row of a monitor, so the desktop is one XY grid and vertical moves land on the column under the camera. Off by default; also accepted in a per-output `layout {}` override. See `docs/design/unified-grid.md` |
-| `unified-grid-chord-ms N` | **winiri extension.** Integer `0..=1000`, default 150: how long two arrow presses count as one diagonal chord, measured from the input events' own timestamps. `0` disables merging |
 
 niri's `center-focused-column`, `preset-column-widths`, `default-column-width`, `tab-indicator`,
 `insert-hint`, gradients and the rest are accepted with a warning.  The older flat keys
@@ -571,7 +569,7 @@ Winiri asks GitHub for the latest release two minutes after it starts and then o
 When the release is newer than the running version, a notification says so (once per
 version), and the tray icon's menu offers **Install update**. **Check for updates** in that
 menu, the `check-for-updates` action and the **Check for updates** button in the Settings page
-header check at once and say "up to date" too. Settings shows both switches on its Home page.
+header check at once and say "up to date" too. When Winiri finds a newer release, the header button changes to **Update now**. Select it to start installation. Settings shows both switches on its Home page.
 
 An install downloads the setup program for this PC's architecture and its `.sha256` file to
 `%LOCALAPPDATA%\winiri\updates`, and checks the download against the checksum. Winiri then
@@ -611,6 +609,8 @@ see the full configuration in [default_config.kdl](../resources/default_config.k
 | Win+1–9 / Win+Tab | Focus a numbered workspace / the previous workspace |
 | Win+Space | Toggle the Start menu |
 | Win+F / Win+Shift+F | Maximize the column / toggle fullscreen |
+| Win+R | Cycle the focused column through the widths in `preset-column-widths` |
+| Win+Shift+R / Win+Ctrl+R | Cycle the focused window through its preset heights / reset its height |
 | Volume up / volume down / mute | Adjust Windows output volume by 5 percentage points per press (presses in quick succession grow to 10; a held key speeds up from fine steps to a fast sweep) or toggle mute, showing the Windows volume flyout |
 
 ### Mouse Bindings

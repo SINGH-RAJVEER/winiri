@@ -30,9 +30,10 @@
 //! the panel there are no timers, so an idle provider costs nothing.
 
 mod rate;
+mod saver;
 
 use std::cell::Cell;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::Context as _;
 use windows::core::{w, GUID};
@@ -61,6 +62,8 @@ const GUID_ENERGY_SAVER_STATUS: GUID = GUID::from_u128(0x550e8400_e29b_41d4_a716
 
 /// The one wake tag: something about power changed; re-read everything.
 const WAKE_CHANGED: usize = 1;
+const WAKE_SAVER_TIMEOUT: usize = 2;
+const SAVER_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// How often the charge rate is re-read while [`PowerCommand::Live`] is on.
 pub const LIVE_INTERVAL: Duration = Duration::from_secs(2);
@@ -72,6 +75,7 @@ pub struct Power {
     data: *mut WindowData,
     registrations: Vec<HPOWERNOTIFY>,
     batteries: rate::Batteries,
+    saver_request: SaverRequest,
 }
 
 /// What the UI can ask of the power provider.
@@ -80,6 +84,64 @@ pub enum PowerCommand {
     /// Re-read every [`LIVE_INTERVAL`] (`true`, while the battery panel is
     /// open) or only on power notifications (`false`).
     Live(bool),
+    /// Request the manual Windows Energy Saver override.
+    SetSaver(bool),
+}
+
+/// Whether the manual Energy Saver switch can be used.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SaverControl {
+    Ready,
+    Pending,
+    BatteryOnly,
+    Managed,
+    AccessDenied,
+    Rejected,
+    #[default]
+    Unavailable,
+}
+
+#[derive(Default)]
+enum SaverRequest {
+    #[default]
+    Idle,
+    Pending {
+        wanted: bool,
+        deadline: Instant,
+    },
+    Failed {
+        before: (bool, bool),
+        reason: SaverControl,
+    },
+}
+
+impl SaverRequest {
+    fn update(&mut self, state: &PowerState, now: Instant) -> SaverControl {
+        let before = (state.saver, state.on_ac);
+        match *self {
+            Self::Pending { wanted, deadline } if state.saver != wanted => {
+                if state.saver_control == SaverControl::Ready {
+                    if now < deadline {
+                        return SaverControl::Pending;
+                    }
+                    *self = Self::Failed {
+                        before,
+                        reason: SaverControl::Rejected,
+                    };
+                    return SaverControl::Rejected;
+                }
+            }
+            Self::Failed {
+                before: failed_at,
+                reason,
+            } if before == failed_at && state.saver_control == SaverControl::Ready => {
+                return reason;
+            }
+            _ => {}
+        }
+        *self = Self::Idle;
+        state.saver_control
+    }
 }
 
 /// The machine's power state.
@@ -92,6 +154,7 @@ pub struct PowerState {
     pub on_ac: bool,
     /// Battery saver (Windows 10/11) or energy saver (24H2+) is on.
     pub saver: bool,
+    pub saver_control: SaverControl,
 }
 
 /// The system battery (all batteries combined, as Windows reports them).
@@ -174,6 +237,7 @@ fn map_status(raw: RawStatus, hints: SaverHints) -> PowerState {
         battery,
         on_ac,
         saver,
+        saver_control: SaverControl::Unavailable,
     }
 }
 
@@ -248,6 +312,7 @@ impl Service for Power {
             data,
             registrations,
             batteries: rate::Batteries::open(),
+            saver_request: SaverRequest::Idle,
         };
         cx.publish(power.read()?);
         Ok(power)
@@ -255,7 +320,11 @@ impl Service for Power {
 
     fn wake(&mut self, _tag: usize, cx: &Context<PowerState>) {
         match self.read() {
-            Ok(state) => {
+            Ok(mut state) => {
+                state.saver_control = self.saver_request.update(&state, Instant::now());
+                if !matches!(self.saver_request, SaverRequest::Pending { .. }) {
+                    cx.cancel_timer(WAKE_SAVER_TIMEOUT);
+                }
                 if cx.publish(state.clone()) {
                     tracing::debug!(?state, "power changed");
                 }
@@ -267,23 +336,67 @@ impl Service for Power {
     fn command(&mut self, command: PowerCommand, cx: &Context<PowerState>) {
         match command {
             PowerCommand::Live(true) => {
+                if matches!(self.saver_request, SaverRequest::Failed { .. }) {
+                    self.saver_request = SaverRequest::Idle;
+                }
                 cx.set_timer(WAKE_CHANGED, LIVE_INTERVAL, true);
                 self.wake(WAKE_CHANGED, cx);
             }
             PowerCommand::Live(false) => cx.cancel_timer(WAKE_CHANGED),
+            PowerCommand::SetSaver(wanted) => self.set_saver(wanted, cx),
         }
     }
 }
 
 impl Power {
+    fn set_saver(&mut self, wanted: bool, cx: &Context<PowerState>) {
+        let Ok(mut state) = self.read() else {
+            return;
+        };
+        let Some(battery) = &state.battery else {
+            return;
+        };
+        state.saver_control = self.saver_request.update(&state, Instant::now());
+        if matches!(
+            state.saver_control,
+            SaverControl::Ready | SaverControl::Rejected
+        ) && state.saver != wanted
+        {
+            match saver::request(wanted, state.on_ac, battery.percent) {
+                Ok(()) => {
+                    self.saver_request = SaverRequest::Pending {
+                        wanted,
+                        deadline: Instant::now() + SAVER_TIMEOUT,
+                    };
+                    cx.set_timer(WAKE_SAVER_TIMEOUT, SAVER_TIMEOUT, false);
+                }
+                Err(reason) => {
+                    self.saver_request = SaverRequest::Failed {
+                        before: (state.saver, state.on_ac),
+                        reason,
+                    };
+                }
+            }
+        }
+        self.wake(WAKE_CHANGED, cx);
+    }
+
     fn read(&mut self) -> anyhow::Result<PowerState> {
         let mut status = SYSTEM_POWER_STATUS::default();
         unsafe { GetSystemPowerStatus(&mut status) }.context("GetSystemPowerStatus")?;
         // SAFETY: `data` lives until `drop`, and only this thread touches it.
         let hints = unsafe { &*self.data }.hints.get();
         let mut state = map_status(status.into(), hints);
+        let modern = saver::actual_state();
+        if let Some(actual) = modern {
+            state.saver = actual;
+        }
         if let Some(battery) = &mut state.battery {
             battery.rate_mw = self.batteries.rate_mw();
+            state.saver_control = saver::availability(
+                status.ACLineStatus,
+                modern.is_some() || hints.energy_saver.is_some(),
+            );
         }
         Ok(state)
     }
@@ -367,7 +480,8 @@ mod tests {
             PowerState {
                 battery: None,
                 on_ac: true,
-                saver: false
+                saver: false,
+                saver_control: SaverControl::Unavailable,
             }
         );
         assert_eq!(
@@ -468,6 +582,60 @@ mod tests {
             format!("{GUID_ENERGY_SAVER_STATUS:?}").to_ascii_uppercase(),
             "550E8400-E29B-41D4-A716-446655440000"
         );
+    }
+
+    #[test]
+    fn saver_request_waits_for_windows_without_changing_the_reported_state() {
+        let now = Instant::now();
+        let deadline = now + SAVER_TIMEOUT;
+        let mut request = SaverRequest::Pending {
+            wanted: true,
+            deadline,
+        };
+        let mut state = PowerState {
+            saver: false,
+            saver_control: SaverControl::Ready,
+            ..PowerState::default()
+        };
+        assert_eq!(request.update(&state, now), SaverControl::Pending);
+        assert!(!state.saver);
+        state.saver = true;
+        assert_eq!(request.update(&state, now), SaverControl::Ready);
+        assert!(matches!(request, SaverRequest::Idle));
+    }
+
+    #[test]
+    fn saver_request_reports_an_unconfirmed_change_and_recovers_on_external_change() {
+        let deadline = Instant::now();
+        let mut request = SaverRequest::Pending {
+            wanted: false,
+            deadline,
+        };
+        let mut state = PowerState {
+            saver: true,
+            saver_control: SaverControl::Ready,
+            ..PowerState::default()
+        };
+        assert_eq!(request.update(&state, deadline), SaverControl::Rejected);
+        assert!(state.saver);
+        state.saver = false;
+        assert_eq!(request.update(&state, deadline), SaverControl::Ready);
+        assert!(matches!(request, SaverRequest::Idle));
+    }
+
+    #[test]
+    fn saver_request_prefers_current_restrictions() {
+        let now = Instant::now();
+        let mut request = SaverRequest::Pending {
+            wanted: true,
+            deadline: now + SAVER_TIMEOUT,
+        };
+        let state = PowerState {
+            saver_control: SaverControl::Managed,
+            ..PowerState::default()
+        };
+        assert_eq!(request.update(&state, now), SaverControl::Managed);
+        assert!(matches!(request, SaverRequest::Idle));
     }
 
     /// Runs against the real machine: whatever it has, the provider starts,

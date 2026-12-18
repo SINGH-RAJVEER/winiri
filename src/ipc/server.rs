@@ -940,6 +940,7 @@ impl IpcServer {
                     config_failed: failed,
                     config_error: error,
                     config_revision: revision,
+                    update_available: crate::update::available().is_some(),
                 };
                 serde_json::json!({"success":true,"result":identity})
             }
@@ -1953,7 +1954,6 @@ impl IpcServer {
                                     .workspace_number_on(*oid, m.active_workspace_id()),
                                 window_count,
                                 focused: Some(*oid) == focused,
-                                unified_grid: eng.unified_grid_for(*oid),
                             }
                         })
                         .collect();

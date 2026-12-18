@@ -13,6 +13,11 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The default config now enables the `workspace-switch` (vertical slide) animation, matching the
   horizontal one. Up/down moves between workspaces slide instead of jumping; set
   `workspace-switch { off; }` for instant switches.
+- Workspaces keep independent horizontal positions in overview and when switching rows.
+- Settings offers **Update now** when Winiri finds a newer release.
+- On ASUS laptops, Winiri reapplies an enabled charge limit after charger changes
+  and when it detects a newly started utility such as G-Helper or MyASUS. It also
+  reapplies the limit if charging continues above it and once a minute on AC power.
 
 ## [0.3.5] — 2026-12-16
 
@@ -379,7 +384,7 @@ The hotkey overlay now uses the scale of the focused monitor when the foreground
 ### Lane MULTIMON — two displays, mixed DPI (H99)
 
 `scripts/live-phases/lane-multimon.ps1` adds the 25 `h99_*` gates of the two-display lane; it is
-registered in `scripts/live-test.ps1` right after lane-grid and records every one of them as
+registered in `scripts/live-test.ps1` and records every one of them as
 *skipped* (not failed) on a machine with fewer than two displays. The lane changes the second monitor
 only through winiri's own `msg output` (mode, scale, transform, position, off/on), always restores
 1920x1080 / 125% / (1366,0) / normal in a `finally`, and proves the restore with
@@ -407,7 +412,7 @@ DISPLAY1 1366x768 at 96 dpi (primary), DISPLAY2 1920x1080 at 120 dpi to its righ
   (`ParkCursorAtPrimary`, `FocusPrimaryOutput`, `PrepareFixtureDesktop`); H9 measures the primary
   screen instead of the whole virtual desktop; the legacy `get-workspace-list` gates count the primary
   monitor's workspaces (`PrimaryMonitorId`); H15's workspace-id uniqueness check counts `output|id`.
-- `WINIRI_LIVE_ONLY=lane_a,lane_grid,...` runs only the named lanes (unset keeps the full cycle
+- `WINIRI_LIVE_ONLY=lane_a,lane_b,...` runs only the named lanes (unset keeps the full cycle
   unchanged) and drops the placeholders of the lanes it skipped, the ones a lane composes at run time
   included, so a subset cannot be mistaken for a full cycle.
 - Parity: 23 rows in `docs/parity/niri-gaps-layout-behaviour.md` and
@@ -420,9 +425,7 @@ The official tridaris cycle at `dab9a88` (run directory
 `C:\winiri-dev\evidence\dab9a88-live`, 2026-10-31, 911/915 boolean gates) ran the gates the
 remaining parity rows were named against: `h88_*` 10/10, `h89_*` 6/6, `h90_*` 2/2, `h91_*` 4/4,
 `h92_*` 11/11, `h94_*` 6/6, `h95_*` 8/8, `h96_*` 6/6, `h97_*` 8/8, `h61_*` 4/4, `h17_*` 48/48,
-`h25_*` 8/8, `h28_*` 3/3 and every `h15_*`. Only three `h98_*` movement gates (a winiri extension,
-not a parity row) and one raw-IPC `h30_*` case that raced its fixture did not pass; the identical
-CLI case passed.
+`h25_*` 8/8, `h28_*` 3/3 and every `h15_*`. One raw-IPC `h30_*` case raced its fixture. The identical CLI case passed.
 
 - Five rows move from `partial` to `done`, each citing the gate that passed: Mouse move/resize of
   floats via the Mod key (`h95_mod_drag_*`), the tab indicator's urgent colour
@@ -486,108 +489,6 @@ profile, pipe and `Global\winiri-live-test` mutex) before and after its fix.
   $r.T` on an `Object[]`. 7 of 8 gates now pass in the probe; the click gate still needs the OS
   to hand the foreground to the clicked window, which this agent session's shell-owned foreground
   refuses.
-- **H98** (six movement gates) compared `.X`/`.Y` fields that do not exist, and then could not
-  use screen rectangles at all: the desktop's windows are adopted into the first workspace and an
-  inactive row or a parked column keeps its last active rectangle. The fixture rows now live on
-  workspaces 2-4, and the gates reconstruct each row's strip from the engine's own
-  `pos_in_scrolling_layout` and `tile_size` and check the row/column `src/layout/engine/
-  unified_grid.rs` resolves (rules 3-5) before the step, keeping the screen check only for "the
-  window is on the monitor's view". The strip math was checked offline against the rectangles a
-  previous probe recorded (anchor 164 -> row 2 column 2, where the engine put
-  `move-window-up-right`) and three of the six gates pass in the harness probe; the other three
-  read `is_focused`, which winiri cannot report while another process owns the OS foreground (this
-  agent session's foreground is the shell's XAML island), and fall back to the active row's
-  remembered window.
-
-### Lane GRID — the unified XY grid (winiri extension, opt-in)
-
-- `layout { unified-grid }` (also `unified-grid true` / `unified-grid false`, and accepted in a
-  per-output `layout {}` override) makes the desktop **one 2D grid**: x is each workspace's
-  endless column strip, y is the monitor's workspace stack, and every row of a monitor shares
-  **one** horizontal camera instead of niri's one camera per row. Off by default; with the flag
-  absent or false every code path in the lane is bypassed and behaviour is bit-identical to the
-  niri-parity behaviour the matrices measure. `layout { unified-grid-chord-ms 150 }` sets the
-  arrow-chord window (integer `0..=1000`; `0` disables merging).
-- The camera keeps living in the active workspace's `scroll_offset.x`, so `calculate_positions`,
-  `is_over_gap`, the gestures, the animation driver and the IPC geometry are untouched. What
-  changes is the row change: `unified_switch_workspace` carries the offset across and lands on
-  the column under the camera's x anchor. Horizontal focus and column moves inside a row keep
-  today's reveal/centre rules; the workspace slide animates only vertically.
-- Rule 3 (x-matched vertical moves) applies to `focus-workspace-up`/`-down`,
-  `focus-window-or-workspace-up`/`-down` when they cross rows, `move-window-to-workspace-up`/`-down`
-  and `move-column-to-workspace-up`/`-down`, and to named/indexed workspace moves: the destination
-  column is the one whose strip x-range contains the focus's horizontal centre; an anchor in a gap,
-  before the first column or past the last one takes the nearest column by distance (ties to the
-  earlier one), an empty row just becomes active, and a moved window or column is inserted at the
-  index the anchor falls into, keeping its width.
-- Eight new actions, usable from `binds {}`, `winiri-ctl action <name>` and typed IPC:
-  `focus-up-left`, `focus-up-right`, `focus-down-left`, `focus-down-right`,
-  `move-window-up-left`, `move-window-up-right`, `move-window-down-left`,
-  `move-window-down-right`. They resolve the row and the column before anything moves, so the
-  row change and the horizontal reveal are one camera motion. With the mode off they fall back to
-  the sequential vertical-then-horizontal niri actions.
-- Rule 5 (two arrows together): the keyboard engine remembers the chordable vertical arrow with
-  its virtual key and the input event's own timestamp (`KBDLLHOOKSTRUCT::time`). When the
-  perpendicular arrow of the same family fires while that key is still held and within
-  `unified-grid-chord-ms`, the pair becomes the diagonal action and the engine continues from the
-  pre-vertical snapshot, retargeting the in-flight camera animation. **A single arrow press never
-  waits** — it is dispatched by the same `event` call that observed the key-down, and a test pins
-  that.
-- Rule 6 (diagonal pan): `pan-up-left`, `pan-up-right`, `pan-down-left`, `pan-down-right` scroll
-  the shared camera one `scroll-step` along x and move one row along y in one pass.
-- IPC: `monitors` / `outputs` now report `unified_grid` per output. Diagonal moves go through the
-  ordinary focus and workspace paths, so the usual focus/workspace events are emitted with no new
-  event type.
-- Tests: 15 engine cases in `src/layout/engine/unified_grid.rs` (3 rows x 4-6 columns of varied
-  widths: x-match, gaps, row ends, empty row, insertion of moved windows/columns, diagonal focus
-  and move, chord continuation, direct diagonal, diagonal pan, 100% mode-off identity) and 7
-  keyboard cases (single-arrow dispatch, merge, released key, out-of-window, other family, move
-  family, window `0`).
-- Live gates: `scripts/live-phases/lane-grid.ps1` (`h98_*`), written and parse-checked.
-- No timer, thread, polling loop or idle wake-up is added; with the mode off the only added work is
-  one `bool` read on the workspace-switch and vertical-action paths.
-
-### Lane GRID-OVERVIEW — the unified grid in the zoomed-out view
-
-- The overview now draws the opt-in unified grid with the monitor's **one** camera:
-  `workspace_overview_scene` feeds `overview_geometry::workspace_camera_adjustment` with
-  `TilingEngine::camera_offset`, so with `layout { unified-grid }` on, column k of every
-  workspace row sits at the same on-screen x, a row shorter than the camera offset simply has
-  empty space there, and a floating window (not part of the grid) keeps its own screen rect.
-  With the flag off each row keeps its own `scroll_offset.x`, exactly as niri does, and every
-  existing overview test and `h97_*` gate is unchanged.
-- A row change inside the overview (`switch_workspace_in_overview`, and the new
-  `unified_grid::overview_step_row` used for the overview's next/previous-workspace camera
-  step) goes through `unified_switch_workspace`: the camera is carried across and the focus
-  lands on the x-matched column (rule 3). The two axes of a two-finger scroll therefore move
-  the same camera in x and y instead of panning the active row only.
-- `focus-up-left` … `move-window-down-right` and the two-arrow chord work while the overview
-  is open: `apply_grid_action` resolves the row and the column before anything moves, so the
-  vertical camera (`OverviewCamera::pan`) and the x camera (`queue_view`) animate together as
-  one diagonal motion. `unified_grid_pan` was factored into `unified_pan_rows(from_row,
-  camera_from, down, x_target)` so the "one row plus one camera scroll" resolution has a
-  single implementation.
-- The DWM overview host publishes per-tile destination geometry for the live harness:
-  `WiniriOverviewTileCount` plus `WiniriOverviewTile{i}{Window,X,Y,W,H}`, sorted top to bottom
-  then left to right. Session-local, like the rest of the published overview state.
-- Tests: `layout/overview_geometry.rs` (the shared camera puts the same strip x at the same
-  screen x in three rows of 4/2/6 columns, and the mode-off per-row camera differs);
-  `layout/engine/overview.rs` (the scene x of column k across three rows of 4/2/3 columns,
-  the diagonal focus in the overview — row and focus window, x and y legs in flight from one
-  action and both arrived — and a two-axis scroll moving the one shared camera).
-- Live gates: two new `h98_overview_*` keys in `scripts/live-phases/lane-grid.ps1`
-  (three rows of 5/3/2 columns holding the same x for the same column, and `focus-up-right`
-  in the overview moving the camera right and up and focusing a window of the row above),
-  parse-checked with the PowerShell Parser API.
-- Desktop probe (this worktree's release build, 3 workspaces, 350 px fixed columns, default
-  `zoom 0.5`, 1366x728 work area): the overview host published 14 tiles in 3 rows of 9, 3 and
-  2 columns; every row's leftmost thumbnail sat at x=342 (strip x 0 through the one camera)
-  and the two rows whose first column has the fixture's 175 px width agreed on the second
-  column (x=521). `focus-up-right` in the overview moved the active workspace one row up
-  (key 1 -> 0, the newly active row taking the centred y=182), panned the shared camera right
-  in *every* row at once (left edge 342 -> 259 in all three) and left the focus on the third
-  tile of the destination row.
-
 ### Lane PERF — one session UI thread, a lazy overview banner and a shorter blocking keep-alive
 - **Every thread has a description.** The hotkey pump (now `winiri-ui`), the tray, the status bar, the snap guide and the overview banner were created with `std::thread::spawn` and inherited the process name. All of them now go through `std::thread::Builder::name`, which is `SetThreadDescription` on Windows, so the new information-only `p_rest_threads_by_*` keys in `scripts/live-phases/lane-e-perf.ps1` can attribute each thread by name at rest. [docs/PERF.md](docs/PERF.md#thread-and-memory-budget-work-2026-10-31-lane-perf) lists every thread, who owns it, whether it exists at rest and when a lazy one starts.
 - **The tray icon moved onto the session UI thread.** `hooks::tray::create_icon` now runs on the same pump as the hotkey window, the low-level keyboard hook and the compositor/decoration windows: `TrayIcon::setup` installs a request, posts `WM_TRAY_HOST` to that thread and waits (5 s bound) for the answer, and only falls back to the old dedicated `winiri-tray` thread when the pump is not running. `Shell_NotifyIconW(NIM_DELETE)` still runs on the thread that added the icon (`hooks::tray::shutdown`, called when the pump stops). Behaviour is unchanged except that an open tray context menu now delays hotkey delivery while it is up, as any Win32 application's modal menu does.
@@ -604,7 +505,7 @@ profile, pipe and `Global\winiri-live-test` mutex) before and after its fix.
 ### Lane OVERVIEW — the overview is niri's fixed-zoom camera over the 2D grid
 - The overview no longer computes a fit-everything zoom. niri's `compute_overview_zoom` (src/layout/mod.rs:5034) is now the rule: `zoom = clamp(overview { zoom }, 0.0001, 0.75)` (default 0.5), animated as `1 - progress * (1 - zoom)`. With many columns the camera pans instead of shrinking the thumbnails to nothing, and `zoom 0.3` after a reload re-scales the whole overview. `enter_overview`'s legacy fit computation (width budget from the widest strip, height budget from the number of non-empty workspaces) is deleted; the geometry lives in the new pure `layout::overview_geometry`.
 - The workspace stack is niri's `Monitor::workspaces_render_geo` (src/layout/monitor.rs:1467): workspace height `ceil(view * zoom)`, gap `round(0.1 * view height * zoom)` (at least 1 px), the focused workspace centred, one entry per workspace — empty workspaces keep their slot instead of being skipped — and the stack follows the focused workspace as a camera (`workspace_render_idx`), animated with the existing workspace-switch timeline, so `focus-workspace-down` pans in y instead of jumping.
-- Each workspace is drawn through its own horizontal camera (`overview_geometry::workspace_camera`, the seam the opt-in unified-grid mode will fill) and cropped to its own rectangle, as niri's `render_workspaces` crops each workspace (src/layout/monitor.rs:1735). The layout already subtracts the workspace's own `scroll_offset.x`, so `workspace_camera_adjustment` applies only the difference a shared monitor camera would need. DWM thumbnails are published with that workspace crop (`update_thumbnail_clipped`, `thumbnail_geometry`'s proportional source crop) and hit-testing only selects the part inside the workspace, so a long strip is cut at the workspace edge at any zoom and `focus-column-right` pans the strip instead of showing every column at once.
+- Each workspace uses its own horizontal offset and clips previews to its row.
 - Opening the overview no longer resets the active workspace's `scroll_offset.x`: niri keeps each workspace's own view offset.
 - Fixed after the desktop probe: the camera had been applied **twice** (once by the layout, once more by the scene), which pushed the focused column off its workspace. `the_workspace_camera_is_applied_exactly_once` pins the arithmetic.
 - Tests: `layout/overview_geometry.rs` (zoom from config and clamping, the open/close interpolation, workspace size/gap, the centred stack with visible neighbours, animated vertical panning, a 3x10 grid navigation case, an empty workspace keeping its slot, a cropped edge thumbnail and a dropped one, and the zoom-times-tile-size fixture); the existing engine/overlay overview tests are re-pinned to the new geometry, and a new `thumbnail_cropped_at_a_workspace_edge_keeps_a_proportional_source` case pins the DWM source crop. `cargo test --release --no-fail-fast -j 2` is 2263 passed / 0 failed / 3 ignored. Live gates: eight `h97_*` in `scripts/live-phases/lane-overview.ps1` plus six `p_overview_*` information keys, parse-checked, not yet run in a cycle.

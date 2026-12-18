@@ -105,6 +105,7 @@ const FRAME_BASE: usize = 1000;
 const SWATCH_BASE: usize = 2000;
 /// Card backgrounds, numbered per page.
 const CARD_BASE: usize = 3000;
+const UPDATE_STATUS: u32 = WM_APP + 34;
 const WORKER_REPLY: u32 = WM_APP + 31;
 /// Rebuild the page (the shortcut guide needs a different number of columns).
 const REBUILD: u32 = WM_APP + 32;
@@ -174,7 +175,6 @@ const GROUPS: &[(usize, &str, &[&str])] = &[
             "max_visible_columns",
             "center_focused_column",
             "empty_workspace_above_first",
-            "unified_grid",
         ],
     ),
     (
@@ -486,7 +486,7 @@ enum Work {
     Start,
     Stop(u32),
     Reload(u32),
-    CheckUpdates(u32),
+    Update { pid: u32, install: bool },
 }
 struct Reply {
     status: String,
@@ -508,20 +508,54 @@ impl Worker {
         let thread = std::thread::Builder::new()
             .name("winiri-settings-ipc".into())
             .spawn(move || {
-                while let Ok(command) = commands.recv() {
+                let mut watched_pid = None;
+                loop {
+                    let command = match commands.recv_timeout(std::time::Duration::from_secs(3)) {
+                        Ok(command) => command,
+                        Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                        Err(mpsc::RecvTimeoutError::Timeout) => {
+                            // Checks finish asynchronously. Avoid rebuilding the page during edits.
+                            if let Some(pid) = watched_pid {
+                                let status = runtime.block_on(controller::request(
+                                    &crate::ipc::IpcMessage::SettingsStatus,
+                                    Some(pid),
+                                ));
+                                if let Ok(value) = status {
+                                    let available =
+                                        value["update_available"].as_bool().unwrap_or(false);
+                                    unsafe {
+                                        let _ = PostMessageW(
+                                            HWND(raw as _),
+                                            UPDATE_STATUS,
+                                            WPARAM(pid as usize),
+                                            LPARAM(available as isize),
+                                        );
+                                    }
+                                }
+                            }
+                            continue;
+                        }
+                    };
                     let (status, snapshot) = runtime.block_on(async {
                         let result = match command {
                             Work::Refresh => Ok(String::new()),
                             Work::Start => controller::start(&config).await,
                             Work::Stop(pid) => controller::control(&config, pid, false).await,
                             Work::Reload(pid) => controller::control(&config, pid, true).await,
-                            Work::CheckUpdates(pid) => controller::check_for_updates(pid).await,
+                            Work::Update { pid, install } => {
+                                controller::request_update(pid, install).await
+                            }
                         };
                         (
                             result.unwrap_or_else(|e| format!("{e:#}")),
                             controller::inspect_runtime(&config).await,
                         )
                     });
+                    watched_pid = snapshot
+                        .identity
+                        .as_ref()
+                        .filter(|_| snapshot.compatible)
+                        .map(|id| id.pid);
                     if answers.send(Reply { status, snapshot }).is_err() {
                         break;
                     }
@@ -827,7 +861,7 @@ impl App {
             has_icons: false,
             dpi: o.dpi.max(96),
             forced_dpi: o.dpi != 0,
-            page: o.page.min(5),
+            page: o.page.min(PAGES.len() - 1),
             scroll: 0,
             content_height: 0,
             children: Vec::new(),
@@ -2740,6 +2774,20 @@ impl App {
             self.save_button,
             self.document.is_some() && !self.busy && dirty,
         );
+        let available = self.snapshot.compatible
+            && self
+                .snapshot
+                .identity
+                .as_ref()
+                .is_some_and(|id| id.update_available);
+        set_text_if_changed(
+            self.updates_button,
+            if available {
+                "&Update now"
+            } else {
+                "Check for &updates"
+            },
+        );
         let _ = EnableWindow(
             self.updates_button,
             !self.busy
@@ -3588,25 +3636,6 @@ impl App {
         }
         Ok(())
     }
-    /// Move any control that is not where `child_rects` puts it (one `ScrollWindowEx`
-    /// left behind) and let it repaint there.  Only the position is compared: a
-    /// closed choice box reports its closed height, not the dropdown's.
-    unsafe fn settle_children(&self, inner: i32) {
-        for (hwnd, x, y, w, h) in self.child_rects(inner) {
-            let mut r = RECT::default();
-            if GetWindowRect(hwnd, &mut r).is_err() {
-                continue;
-            }
-            let mut at = [windows::Win32::Foundation::POINT {
-                x: r.left,
-                y: r.top,
-            }];
-            MapWindowPoints(HWND::default(), self.panel, &mut at);
-            if (at[0].x, at[0].y) != (x, y) {
-                let _ = SetWindowPos(hwnd, None, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
-            }
-        }
-    }
     /// Scroll the page to `scroll` (clamped).  Only the page's controls move and
     /// only the panel repaints: the header, navigation and footer stay put.
     unsafe fn scroll_to(&mut self, scroll: i32) -> Result<()> {
@@ -3616,7 +3645,6 @@ impl App {
         if scroll == self.scroll {
             return Ok(());
         }
-        let dy = self.scroll - scroll;
         self.scroll = scroll;
         SetScrollInfo(
             self.panel,
@@ -3629,35 +3657,18 @@ impl App {
             },
             true,
         );
-        // Shift what is already on screen and move the controls with it, then paint
-        // only the strip that scrolled into view.  Moving every control and repainting
-        // the whole page instead showed each control's repaint as it landed: the page
-        // flickered and tore while it scrolled.  The range is unchanged, so the bar (and
-        // the panel's width) is too, and every control ends where `child_rects` puts it.
-        let scrolled = ScrollWindowEx(
-            self.panel,
-            0,
-            dy,
-            None,
-            None,
-            None,
-            None,
-            SW_SCROLLCHILDREN | SW_INVALIDATE | SW_ERASE,
-        );
+        // ScrollWindowEx leaves stale pixels for child windows that straddle a
+        // panel edge. Move the controls as a batch and invalidate the whole panel.
         let inner = self.panel_width_px().min(panel.right.max(1));
-        if scrolled == 0 {
-            // ERROR: lay the controls out and repaint the page the slow way.
-            self.place_children(inner)?;
-            let _ = RedrawWindow(
-                self.panel,
-                None,
-                None,
-                RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN,
-            );
-        } else {
-            self.settle_children(inner);
-        }
-        let _ = RedrawWindow(self.panel, None, None, RDW_UPDATENOW | RDW_ALLCHILDREN);
+        self.place_children(inner)?;
+        // Painting calls back into Settings for brushes and owner drawing. Let
+        // Windows deliver that paint after the mutable App borrow has ended.
+        let _ = RedrawWindow(
+            self.panel,
+            None,
+            None,
+            RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN,
+        );
         Ok(())
     }
     unsafe fn queue(&mut self, work: Work) {
@@ -3902,7 +3913,10 @@ impl App {
                 REVERT => self.revert()?,
                 CHECK_UPDATES => {
                     if let Some(id) = &self.snapshot.identity {
-                        self.queue(Work::CheckUpdates(id.pid));
+                        self.queue(Work::Update {
+                            pid: id.pid,
+                            install: id.update_available,
+                        });
                     }
                 }
                 START => self.queue(Work::Start),
@@ -4383,6 +4397,20 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
             };
             result
         }
+        UPDATE_STATUS => {
+            if let Some(id) = app
+                .snapshot
+                .identity
+                .as_mut()
+                .filter(|id| id.pid as usize == wp.0)
+            {
+                if id.update_available != (lp.0 != 0) {
+                    id.update_available = lp.0 != 0;
+                    app.update_status();
+                }
+            }
+            Ok(())
+        }
         WORKER_REPLY => {
             let replies = app
                 .worker
@@ -4720,6 +4748,50 @@ pub fn self_test(out: &Path) -> Result<()> {
             height: 760,
             appearance: Appearance::System,
         };
+        // A scroll must schedule the panel and its controls to paint after the
+        // command releases App, so owner drawing still has access to its theme.
+        {
+            let shell = Window::create(
+                &Options {
+                    config: config.clone(),
+                    render: None,
+                    page: PAGE_SHELL,
+                    height: 540,
+                    appearance: Appearance::Dark,
+                    dpi: 96,
+                    width: 1000,
+                },
+                true,
+            )?;
+            let panel = shell.state.borrow().panel;
+            let flush = || RedrawWindow(panel, None, None, RDW_UPDATENOW | RDW_ALLCHILDREN);
+            let _ = flush();
+            for (message, parameter, down) in [
+                (WM_MOUSEWHEEL, WPARAM((-120i16 as u16 as usize) << 16), true),
+                (WM_VSCROLL, WPARAM(SB_TOP.0 as usize), false),
+            ] {
+                SendMessageW(panel, message, parameter, LPARAM(0));
+                let app = shell.state.borrow();
+                ensure!(
+                    (app.scroll > 0) == down,
+                    "Shell did not scroll as requested"
+                );
+                ensure!(
+                    GetUpdateRect(panel, None, false).as_bool()
+                        && app
+                            .children
+                            .iter()
+                            .any(|child| { GetUpdateRect(child.hwnd, None, false).as_bool() }),
+                    "Shell scroll must leave the panel and controls queued to repaint"
+                );
+                drop(app);
+                let _ = flush();
+                ensure!(
+                    !GetUpdateRect(panel, None, false).as_bool(),
+                    "Shell panel did not finish repainting after scroll"
+                );
+            }
+        }
         let window = Window::create(&options, true)?;
         ensure!(
             window.state.borrow().controls.contains_key(&ALL_SHORTCUTS)
@@ -4736,7 +4808,7 @@ pub fn self_test(out: &Path) -> Result<()> {
             "Home exposes the full technical configuration path"
         );
         let busy_probe = Window::create(&options, true)?;
-        let (commands, _received) = mpsc::channel();
+        let (commands, received) = mpsc::channel();
         let (answers, replies) = mpsc::channel();
         {
             let mut app = busy_probe.state.borrow_mut();
@@ -4758,6 +4830,10 @@ pub fn self_test(out: &Path) -> Result<()> {
         answers.send(Reply {
             status: String::new(),
             snapshot: RuntimeSnapshot {
+                identity: Some(serde_json::from_value(serde_json::json!({
+                    "pid": 42, "version": "fixture", "config_path": config,
+                    "executable": "winiri.exe", "config_failed": false
+                }))?),
                 compatible: true,
                 ..Default::default()
             },
@@ -4767,6 +4843,22 @@ pub fn self_test(out: &Path) -> Result<()> {
             IsWindowEnabled(busy_probe.state.borrow().controls[&STOP]).as_bool(),
             "Stop did not become available after the matching refresh completed"
         );
+        // Click the native button against the fake worker, never the real updater.
+        ensure!(matches!(received.try_recv()?, Work::Refresh));
+        let updates = busy_probe.state.borrow().updates_button;
+        ensure!(text(updates) == "Check for &updates");
+        SendMessageW(busy_probe.hwnd(), UPDATE_STATUS, WPARAM(41), LPARAM(1));
+        ensure!(text(updates) == "Check for &updates");
+        SendMessageW(busy_probe.hwnd(), UPDATE_STATUS, WPARAM(42), LPARAM(1));
+        ensure!(text(updates) == "&Update now" && IsWindowEnabled(updates).as_bool());
+        SendMessageW(updates, BM_CLICK, WPARAM(0), LPARAM(0));
+        ensure!(matches!(
+            received.try_recv()?,
+            Work::Update {
+                pid: 42,
+                install: true
+            }
+        ));
         drop(busy_probe);
         window.page(0);
         let button = window.state.borrow().controls[&ALL_SHORTCUTS];
@@ -4885,13 +4977,14 @@ pub fn self_test(out: &Path) -> Result<()> {
         );
         window.page(2);
         window.page(1);
+        let inner_gaps = index_of("inner_gaps").context("No inner gaps field")?;
         window.field("inner_gaps", "27.5")?;
         for (appearance, name) in [(Appearance::Light, "light"), (Appearance::Dark, "dark")] {
             window.state.borrow_mut().appearance = appearance;
             SendMessageW(window.hwnd(), WM_SETTINGCHANGE, WPARAM(0), LPARAM(0));
             ensure!(
                 window.state.borrow().theme == Theme::load(appearance)
-                    && text(window.state.borrow().controls[&FIELD_BASE]) == "27.5"
+                    && text(window.state.borrow().controls[&inner_gaps]) == "27.5"
                     && window.state.borrow().dirty(),
                 "A live theme change lost an unsaved field"
             );
@@ -4914,7 +5007,7 @@ pub fn self_test(out: &Path) -> Result<()> {
         );
         window.page(1);
         ensure!(
-            text(window.state.borrow().controls[&FIELD_BASE]) == "27.5",
+            text(window.state.borrow().controls[&inner_gaps]) == "27.5",
             "Page navigation lost a draft"
         );
         window.send(SAVE, BN_CLICKED as u16);
@@ -4936,12 +5029,12 @@ pub fn self_test(out: &Path) -> Result<()> {
         window.send(SAVE, BN_CLICKED as u16);
         ensure!(
             std::fs::read(&config)? == saved
-                && text(window.state.borrow().controls[&FIELD_BASE]) == "not a number",
+                && text(window.state.borrow().controls[&inner_gaps]) == "not a number",
             "Invalid Save changed bytes or lost the draft"
         );
         window.send(REVERT, BN_CLICKED as u16);
         ensure!(
-            text(window.state.borrow().controls[&FIELD_BASE]) == "27.5",
+            text(window.state.borrow().controls[&inner_gaps]) == "27.5",
             "Revert did not reload saved values"
         );
         window.field("inner_gaps", "31")?;
@@ -4952,7 +5045,7 @@ pub fn self_test(out: &Path) -> Result<()> {
         window.send(SAVE, BN_CLICKED as u16);
         ensure!(
             std::fs::read(&config)? == saved
-                && text(window.state.borrow().controls[&FIELD_BASE]) == "31",
+                && text(window.state.borrow().controls[&inner_gaps]) == "31",
             "Include conflict changed bytes or lost the draft"
         );
         window.send(REVERT, BN_CLICKED as u16);

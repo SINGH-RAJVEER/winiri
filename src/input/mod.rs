@@ -196,11 +196,7 @@ pub enum Action {
     MoveWindowDownOrToWorkspaceDown,
     /// niri `move-window-up-or-to-workspace-up`.
     MoveWindowUpOrToWorkspaceUp,
-    /// winiri extension (unified XY grid): a diagonal step — one workspace row up or
-    /// down and one column left or right, applied as one motion.
     Grid(GridAction),
-    /// winiri extension (unified XY grid): a diagonal pan — the shared camera scrolls
-    /// one step along x and the desktop moves one row along y, as one motion.
     GridPan(GridPan),
     /// niri `move-column-left-or-to-monitor-left`: left inside the strip, else the whole
     /// column to the monitor on the left.

@@ -54,7 +54,7 @@
 # screenshots, winiri.stderr.log (+ winiri.stderr2.log for the restarted instance).  Parallel workers pass
 # their own -Out inside their worktree (.live\ is git-ignored) and -LockWaitMinutes to queue for the
 # desktop instead of failing while another run holds it.
-# WINIRI_LIVE_ONLY=lane_a,lane_grid,... runs only those lanes (the phrases above always run); unset
+# WINIRI_LIVE_ONLY=lane_a,... runs only those lanes (the phrases above always run); unset
 # keeps the full cycle unchanged.
 param(
     [string]$Bin = 'C:\winiri-dev\winiri\target\release',
@@ -3382,7 +3382,7 @@ $summary = [ordered]@{
 }
 # One lane's unexpected error must not end the run: its gates stay false and the error is recorded.
 function LanePhaseError([string]$lane, $err) { $summary["phase_error_$lane"] = ($err | Out-String).Trim() }
-# Opt-in subset for a targeted desktop run: WINIRI_LIVE_ONLY=lane_d,lane_grid,lane_multimon dot-sources
+# Opt-in subset for a targeted desktop run: WINIRI_LIVE_ONLY=lane_d,lane_multimon dot-sources
 # only the named lanes (the phrase keys above still run in full).  Unset, empty or absent means every
 # lane runs, so the default full cycle is unchanged; the record-live cycle sets nothing.
 $liveOnly = @($env:WINIRI_LIVE_ONLY -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' })
@@ -3450,9 +3450,6 @@ if (LaneWanted 'lane_overview') { try { . (Join-Path $PSScriptRoot 'live-phases\
 # H96: niri hides the floating layer while the workspace's active window is a fullscreen tile and the floating
 # layer is not active (workspace.rs:1722-1728); focusing a float or leaving fullscreen brings it back in place.
 if (LaneWanted 'lane_dpi_floats') { try { . (Join-Path $PSScriptRoot 'live-phases\lane-dpi-floats.ps1') } catch { LanePhaseError 'lane_dpi_floats' $_ } }
-# H98: winiri's `layout { unified-grid }` extension.  One shared horizontal camera per monitor, x-matched
-# vertical moves, the eight diagonal actions, the two-arrow chord and the mode-off identity.
-if (LaneWanted 'lane_grid') { try { . (Join-Path $PSScriptRoot 'live-phases\lane-grid.ps1') } catch { LanePhaseError 'lane_grid' $_ } }
 # H99 MULTIMON: two displays of different size and scale (here DISPLAY1 1366x768 at 100% primary and
 # DISPLAY2 1920x1080 at 125%).  The `Outputs` IPC list, per-output `layout {}` overrides, `center-column`,
 # the border/focus-ring/shadow/window-rule projection, the per-output backdrop, the hotkey overlay, the

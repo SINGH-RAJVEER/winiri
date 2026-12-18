@@ -135,9 +135,6 @@ pub const BATTERY_SAVER: [char; 11] = [
     '\u{E863}', '\u{E864}', '\u{E865}', '\u{E866}', '\u{E867}', '\u{E868}', '\u{E869}', '\u{E86A}',
     '\u{E86B}', '\u{EA94}', '\u{EA95}',
 ];
-/// A leaf (Leaf): energy saver.
-pub const LEAF: char = '\u{E8BE}';
-
 /// Sun (Brightness) and a smaller sun (LowerBrightness).
 pub const BRIGHTNESS: char = '\u{E706}';
 pub const BRIGHTNESS_LOW: char = '\u{EC8A}';

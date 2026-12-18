@@ -5,11 +5,11 @@
 
 use gpui::{div, prelude::*, px, AnyElement, App, FontWeight, SharedString};
 use winiri_shell_core::charge_limit;
-use winiri_shell_core::providers::power::{Battery, PowerState};
+use winiri_shell_core::providers::power::{Battery, PowerCommand, PowerState, SaverControl};
 
 use super::{level_bar, row};
 use crate::caffeine::{Action, Caffeine, Status};
-use crate::components::{control, slider_in, switch, ControlCounter, Controls};
+use crate::components::{control, disabled_switch, slider_in, switch, ControlCounter, Controls};
 use crate::icons;
 use crate::services::Services;
 use crate::theme::Theme;
@@ -84,17 +84,8 @@ pub fn panel_body(
     if let Some(watts) = charging_watts(battery) {
         body = body.child(row(theme, "Charging at", watts));
     }
-    let saver = div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(theme.space_sm)
-        .when(state.saver, |d| {
-            d.child(icons::icon(icons::LEAF, theme.icon_size).text_color(theme.accent))
-        })
-        .child(if state.saver { "On" } else { "Off" });
     let divider = || div().h(px(1.)).bg(theme.panel_border);
-    body.child(row(theme, "Energy saver", saver))
+    body.child(energy_saver_controls(theme, state, &mut controls, cx))
         .when_some(
             charge_limit_controls(theme, &mut controls, cx),
             |body, section| body.child(divider()).child(section),
@@ -102,6 +93,58 @@ pub fn panel_body(
         .child(divider())
         .child(caffeine_controls(theme, &mut controls, cx))
         .into_any_element()
+}
+
+fn energy_saver_controls(
+    theme: &Theme,
+    state: &PowerState,
+    controls: &mut ControlCounter<'_>,
+    cx: &App,
+) -> impl IntoElement {
+    let focus = controls.next(cx);
+    let reason = match state.saver_control {
+        SaverControl::Ready => None,
+        SaverControl::Pending => Some("Waiting for Windows"),
+        SaverControl::BatteryOnly => Some("Available when running on battery"),
+        SaverControl::Managed => Some("Controlled by Windows policy"),
+        SaverControl::AccessDenied => Some("Windows denied access to Energy saver"),
+        SaverControl::Rejected => Some("Windows did not apply the change"),
+        SaverControl::Unavailable => Some("Windows does not offer manual control"),
+    };
+    let toggle = if matches!(
+        state.saver_control,
+        SaverControl::Ready | SaverControl::Rejected
+    ) {
+        switch(
+            theme,
+            "energy-saver",
+            &focus,
+            "Energy saver",
+            state.saver,
+            |on, cx| {
+                cx.global::<Services>()
+                    .power
+                    .read(cx)
+                    .send(PowerCommand::SetSaver(on));
+            },
+        )
+    } else {
+        disabled_switch(theme, "energy-saver", &focus, "Energy saver", state.saver)
+    }
+    .mx(-theme.space_md);
+    div()
+        .flex()
+        .flex_col()
+        .gap(theme.space_sm)
+        .child(toggle)
+        .when_some(reason, |section, reason| {
+            section.child(
+                div()
+                    .text_size(theme.text_size_small)
+                    .text_color(theme.fg_muted)
+                    .child(reason),
+            )
+        })
 }
 
 /// The charge limit: a switch and, while on, a slider for the limit. `None`
@@ -395,6 +438,7 @@ mod tests {
             battery: Some(battery(false)),
             on_ac: false,
             saver: false,
+            saver_control: SaverControl::Ready,
         };
         assert!(module(&theme, &state).is_some());
     }

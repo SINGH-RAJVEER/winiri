@@ -29,15 +29,40 @@ impl TilingEngine {
     }
 
     pub(super) fn select_overview_workspace(&mut self, output: OutputId, workspace: i32) {
-        if self.unified_grid_for(output) {
-            // winiri `unified-grid`: a row change inside the zoomed-out view is the same
-            // vertical move as in the normal view, so it carries the monitor's one camera
-            // across and lands on the column under it (rule 3). Without the carry the
-            // whole overview would jump in x to the row's own remembered offset.
-            self.unified_switch_workspace(output, workspace);
-        } else if let Some(m) = self.monitors.get_mut(&output) {
+        if let Some(m) = self.monitors.get_mut(&output) {
+            if m.active_workspace != workspace {
+                // ScrollX belongs to the output. Finish it on the outgoing row so
+                // its next tick cannot move the incoming workspace.
+                let key = crate::layout::AnimationTarget::ScrollX(output);
+                if let Some(target) = self.animation.get_target(&key) {
+                    if let Some(ws) = m.workspace_mut() {
+                        ws.scroll_offset.x = target.round() as i32;
+                    }
+                    self.animation.cancel(&key);
+                }
+            }
             m.switch_workspace(workspace);
         }
+    }
+    pub(super) fn overview_step_row(&mut self, down: bool, backend: &BackendHandle) {
+        let Some(output) = self.monitors.focused_id() else {
+            return;
+        };
+        let target = self.monitors.get(&output).and_then(|monitor| {
+            let ids = monitor.workspace_ids();
+            let index = ids.iter().position(|id| *id == monitor.active_workspace)?;
+            let next = if down {
+                (index + 1).min(ids.len().saturating_sub(1))
+            } else {
+                index.saturating_sub(1)
+            };
+            ids.get(next).copied()
+        });
+        if let Some(id) = target {
+            // No hide/show and no workspace slide: the overview moves its own camera.
+            self.select_overview_workspace(output, id);
+        }
+        self.apply_layout_for_monitor(output, backend);
     }
 
     pub(super) fn overview_scroll_view(&mut self, delta: i32, backend: &BackendHandle) {
@@ -188,6 +213,25 @@ mod tests {
         assert_eq!(e.locate_window(WindowId::new(1)).unwrap().1, 1);
         assert_eq!(e.monitors.get(&o).unwrap().active_workspace, 1);
         assert!(e.is_overview());
+    }
+
+    #[test]
+    fn switching_up_during_a_pan_keeps_the_single_window_in_place() {
+        let (mut e, output) = engine();
+        let backend = BackendHandle::default_for_test();
+        let m = e.monitors.get_mut(&output).unwrap();
+        m.workspaces.get_mut(&0).unwrap().columns.truncate(1);
+        m.switch_workspace(1);
+        e.enter_overview(&backend);
+        let key = crate::layout::AnimationTarget::ScrollX(output);
+        e.animation.animate(key.clone(), 0.0, 1366.0);
+        e.focus_layout_action(&crate::input::FocusAction::WindowOrWorkspaceUp, &backend);
+        e.tick_animations_with_backend(60_000, &backend);
+        let m = e.monitors.get(&output).unwrap();
+        assert_eq!(m.active_workspace, 0);
+        assert_eq!(m.workspaces[&0].scroll_offset.x, 0);
+        assert_eq!(m.workspaces[&1].scroll_offset.x, 1366);
+        assert_eq!(e.animation.get_target(&key), None);
     }
 
     #[test]

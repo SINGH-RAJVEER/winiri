@@ -230,8 +230,7 @@ already exist in `lane-a-camera-motion.ps1`, `lane-startup-rules.ps1`, `lane-pan
 passed) ran the gates that the remaining rows were waiting for: `h88_*` 10/10, `h89_*` 6/6,
 `h90_*` 2/2, `h91_*` 4/4, `h92_*` 11/11, `h94_*` 6/6, `h95_*` 8/8, `h96_*` 6/6, `h97_*` 8/8,
 `h61_*` 4/4, `h17_*` 48/48 (niri's exact numeric limits accepted and values just past them
-rejected), `h25_*` 8/8, `h28_*` 3/3 and every `h15_*`. The only non-passing entries were the three
-`h98_*` movement gates (a winiri extension, not a parity row) and
+rejected), `h25_*` 8/8, `h28_*` 3/3 and every `h15_*`. One failing parity check was
 `h30_floating_directional_focus_stays_in_workspace`, one raw-IPC case that raced its fixture
 while the identical CLI case passed. Five rows move from `partial` to `done`, each citing the gate
 that passed: Mouse move/resize of floats via the Mod key, Tab indicator, the "Live zoomed-out

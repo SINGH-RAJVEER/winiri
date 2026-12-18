@@ -71,6 +71,7 @@ mod native_bounds;
 mod open_policy;
 mod placement_preview;
 pub use native_bounds::NativeBoundsQuery;
+mod diagonal;
 mod native_clip;
 mod native_move;
 mod overview;
@@ -85,9 +86,6 @@ mod self_resize;
 mod strip_model;
 mod tabs;
 mod transitions;
-// winiri extension `unified-grid`: one shared horizontal camera per monitor, the
-// x-matched vertical moves and the diagonal grid actions.
-mod unified_grid;
 mod work_area;
 
 // ---------------------------------------------------------------------------
@@ -441,14 +439,6 @@ pub struct LayoutConfig {
     pub preset_window_heights: Vec<crate::config::types::SizeSpec>,
     /// `empty-workspace-above-first`: keep an empty workspace above the first one.
     pub empty_workspace_above_first: bool,
-    /// winiri extension `unified-grid`: all workspace rows of a monitor share one
-    /// horizontal camera, so vertical moves land on the x-matched column. Off by
-    /// default, which keeps niri's one-camera-per-row behaviour exactly.
-    pub unified_grid: bool,
-    /// winiri extension `unified-grid-chord-ms`: the window in which two arrow presses
-    /// merge into one diagonal action, in milliseconds, measured from the input events'
-    /// own timestamps. `0` disables merging.
-    pub unified_grid_chord_ms: u32,
     /// `fullscreen-backdrop-color`: the colour behind a fullscreen window, as `#rrggbb(aa)`.
     pub fullscreen_backdrop_color: Option<String>,
     pub default_column_width: Option<Option<crate::config::types::SizeSpec>>,
@@ -543,8 +533,6 @@ impl Default for LayoutConfig {
             preset_column_widths: Vec::new(),
             preset_window_heights: Vec::new(),
             empty_workspace_above_first: false,
-            unified_grid: false,
-            unified_grid_chord_ms: 150,
             fullscreen_backdrop_color: None,
             default_column_width: None,
             max_visible_columns: 0,
@@ -677,8 +665,6 @@ impl LayoutConfig {
         lc.preset_column_widths = config.layout.preset_column_widths.clone();
         lc.preset_window_heights = config.layout.preset_window_heights.clone();
         lc.empty_workspace_above_first = config.layout.empty_workspace_above_first;
-        lc.unified_grid = config.layout.unified_grid;
-        lc.unified_grid_chord_ms = config.layout.unified_grid_chord_ms.min(1000);
         lc.fullscreen_backdrop_color = config.layout.fullscreen_backdrop_color.clone();
         lc.default_column_width = config.layout.default_column_width;
         lc.strip_frame = config.layout.strip_frame;
@@ -1000,11 +986,6 @@ pub struct TilingEngine {
     transitions: transitions::Transitions,
     gesture_output: Option<OutputId>,
     gesture_workspace_offset: Option<(OutputId, f64)>,
-    /// winiri `unified-grid` rule 5: the state the last chordable vertical arrow started
-    /// from, so a merged chord continues from there. `None` with the mode off.
-    grid_chord: Option<unified_grid::GridAnchor>,
-    /// The next grid action continues from `grid_chord` (set by the chorded dispatch).
-    grid_chorded: bool,
     // ---- Item 3: sticky windows (visible on all workspaces) ----
     /// Windows marked sticky by the user; they float above all workspaces and
     /// are never hidden during workspace switches.
@@ -1105,8 +1086,6 @@ impl TilingEngine {
             transitions: Default::default(),
             gesture_output: None,
             gesture_workspace_offset: None,
-            grid_chord: None,
-            grid_chorded: false,
             sticky_windows: HashSet::new(),
             focus_history: focus_actions::FocusHistory::default(),
             foreground_observations: foreground::ForegroundReducer::default(),
@@ -4945,14 +4924,7 @@ impl TilingEngine {
             self.animation
                 .cancel(&crate::layout::AnimationTarget::ScrollX(focused_output));
         }
-        let unified_camera = self
-            .unified_grid_for(focused_output)
-            .then(|| self.camera_offset(focused_output));
-        if unified_camera.is_some() {
-            // winiri `unified-grid`: every row shares one horizontal camera, so the row
-            // change carries x across and lands on the column under its anchor.
-            self.unified_switch_workspace(focused_output, workspace_id);
-        } else if let Some(monitor) = self.monitors.get_mut(&focused_output) {
+        if let Some(monitor) = self.monitors.get_mut(&focused_output) {
             monitor.switch_workspace(workspace_id);
         }
         // An empty workspace in the middle disappears once the user has left it (niri).
@@ -5025,14 +4997,7 @@ impl TilingEngine {
                 .start_workspace_slide(focused_output, from_offset, 0.0, 0);
         }
 
-        // Unified mode keeps the shared camera across the row change: the x-matched
-        // column is already under it, and the slide animates only vertically. Niri's
-        // per-row camera still reveals the new row's own focus.
-        if let Some(camera) = unified_camera {
-            self.set_camera_offset(focused_output, camera);
-        } else {
-            self.reveal_focused_column(focused_output);
-        }
+        self.reveal_focused_column(focused_output);
         self.apply_layout_for_monitor(focused_output, backend);
 
         // Activate the focused window on the new workspace
@@ -7023,7 +6988,7 @@ impl TilingEngine {
                         if let Some(new_col) = workspace.columns.get(monitor.focus_column.unwrap())
                         {
                             if let Some(tile) = new_col.tiles.first() {
-                                monitor.focus_window = Some(tile.window_id);
+                                monitor.set_focus(tile.window_id);
                             }
                         }
                     }
@@ -7053,7 +7018,7 @@ impl TilingEngine {
                         if let Some(new_col) = workspace.columns.get(monitor.focus_column.unwrap())
                         {
                             if let Some(tile) = new_col.tiles.first() {
-                                monitor.focus_window = Some(tile.window_id);
+                                monitor.set_focus(tile.window_id);
                             }
                         }
                     }
@@ -7995,6 +7960,9 @@ impl TilingEngine {
         let scale = self.monitors.get(&output).map_or(1.0, |m| m.scale_factor);
         let physical_change = Self::physical_size_change(change, scale);
         let width = physical_change.resolve(current, view, gap, extra);
+        if !self.prepare_column_width_change((output, workspace, col_idx)) {
+            return false;
+        }
         if let Some(column) = self
             .monitors
             .get_mut(&output)
@@ -8010,6 +7978,7 @@ impl TilingEngine {
                 SizeChange::AdjustProportion(milli) => {
                     let current = column
                         .width_proportion
+                        .filter(|_| !column.maximized)
                         .unwrap_or_else(|| (current + gap) as f64 / (view + gap as f64).max(1.0));
                     column.set_proportion((current + milli as f64 / 100_000.0).max(0.0), view, gap);
                 }
@@ -8074,7 +8043,7 @@ impl TilingEngine {
     }
 
     /// The next preset width for column `col_idx` of `workspace` on `output`, applied to
-    /// the column (no reveal, no layout). `false` when the column does not exist.
+    /// the column (no reveal, no layout). Returns `false` for missing or fullscreen columns.
     pub(super) fn apply_column_width_preset(
         &mut self,
         output: OutputId,
@@ -8121,6 +8090,9 @@ impl TilingEngine {
             Self::next_preset_index(remembered, current, &resolved, forwards)
         };
         let width = resolved[idx].clamp(Self::MIN_COLUMN_PX, Self::MAX_COLUMN_PX) as u32;
+        if !self.prepare_column_width_change((output, workspace, col_idx)) {
+            return false;
+        }
         if let Some(column) = self
             .monitors
             .get_mut(&output)
@@ -8932,9 +8904,6 @@ impl TilingEngine {
         direction: WorkspaceDirection,
         backend: &BackendHandle,
     ) {
-        // winiri `unified-grid` rule 5: this is the chordable vertical focus arrow, so
-        // remember where it started before the row changes.
-        self.note_grid_vertical(matches!(direction, WorkspaceDirection::Previous), false);
         let target = self.monitors.focused().and_then(|monitor| {
             monitor.workspace_next_to(
                 monitor.active_workspace,
@@ -10145,7 +10114,24 @@ mod tests {
             easing: "linear".into(),
             ..Default::default()
         });
-        engine.set_camera_offset(output, 60);
+        let offset = |engine: &TilingEngine| {
+            engine
+                .monitors
+                .get(&output)
+                .unwrap()
+                .workspace()
+                .unwrap()
+                .scroll_offset
+                .x
+        };
+        engine
+            .monitors
+            .get_mut(&output)
+            .unwrap()
+            .workspace_mut()
+            .unwrap()
+            .scroll_offset
+            .x = 60;
         let tile = &mut engine
             .monitors
             .get_mut(&output)
@@ -10163,9 +10149,9 @@ mod tests {
         let step = engine.active_workspace_config(output).scroll_step;
 
         engine.scroll(ScrollDirection::Right, &backend);
-        assert_eq!(engine.camera_offset(output), 60);
+        assert_eq!(offset(&engine), 60);
         assert!(engine.tick_animations_with_backend(25, &backend));
-        assert_eq!(engine.camera_offset(output), 60 + step / 4);
+        assert_eq!(offset(&engine), 60 + step / 4);
         assert_eq!(
             engine.applied_state[&first].rect.loc.x,
             start.loc.x - step / 4
@@ -10175,9 +10161,9 @@ mod tests {
         assert_eq!(moved.loc.y, staged.loc.y);
 
         engine.scroll(ScrollDirection::Right, &backend);
-        assert_eq!(engine.camera_offset(output), 60 + step / 4);
+        assert_eq!(offset(&engine), 60 + step / 4);
         assert!(!engine.tick_animations_with_backend(100, &backend));
-        assert_eq!(engine.camera_offset(output), 60 + 2 * step);
+        assert_eq!(offset(&engine), 60 + 2 * step);
         assert_eq!(
             engine.applied_state[&first].rect.loc.x,
             start.loc.x - 2 * step
@@ -10187,7 +10173,7 @@ mod tests {
         engine.scroll(ScrollDirection::Left, &backend);
         engine.scroll(ScrollDirection::Right, &backend);
         assert!(!engine.tick_animations_with_backend(100, &backend));
-        assert_eq!(engine.camera_offset(output), 60 + 2 * step);
+        assert_eq!(offset(&engine), 60 + 2 * step);
     }
 
     #[test]

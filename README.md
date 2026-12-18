@@ -99,6 +99,8 @@ The default Mod key is **Win**, and you can remap shortcuts in your config. Pres
 | `Win+Tab` | Return to the previous workspace |
 | `Win+F` / `Win+Shift+F` | Maximize the column / toggle fullscreen |
 | `Win+V` | Toggle floating |
+| `Win+R` | Cycle the focused column through its preset widths |
+| `Win+Shift+R` / `Win+Ctrl+R` | Cycle the focused window through its preset heights / reset its height |
 | `Win+Q` | Close the focused window |
 | `Win+T` | Open a terminal |
 | `Win+E` | Open File Explorer |
@@ -141,27 +143,6 @@ animations {
 ```
 
 Add your own binds to the same `binds` block. A bind on the same keys as a built-in wins. A mistake in the file is reported with its line and column, and the last good config stays in use. For every option, see [docs/DOCUMENTATION.md](docs/DOCUMENTATION.md) (section 4).
-
-## Unified XY grid (opt-in winiri extension)
-
-With `unified-grid` on, the desktop is one 2D grid: every workspace row on a monitor shares one horizontal camera, so moving up or down lands on the column under you, and you can move diagonally in one step. Columns keep their own widths. Without the flag, winiri behaves exactly like niri.
-
-```kdl
-layout {
-    unified-grid
-    unified-grid-chord-ms 150   // two arrows within this window make one diagonal move; 0 turns it off
-}
-
-binds {
-    Mod+Alt+U { focus-up-left; }
-    Mod+Alt+I { focus-up-right; }
-    Mod+Alt+J { focus-down-left; }
-    Mod+Alt+L { focus-down-right; }
-}
-```
-
-The same four directions exist as `move-window-up-left` … `move-window-down-right` and `pan-up-left` … `pan-down-right`, from binds, `winiri-ctl action` and IPC. Hold one arrow and press the perpendicular one to make a single diagonal move; a single press never waits. It can be turned on for one monitor only. The overview draws the same grid: with the flag on, every workspace row of the zoomed-out view uses that monitor's one camera, so columns line up across rows, and the diagonal actions, the two-arrow chord and a two-axis scroll pan the overview camera diagonally too. The full design is in [docs/design/unified-grid.md](docs/design/unified-grid.md).
-
 
 ## Scripting with winiri-ctl
 

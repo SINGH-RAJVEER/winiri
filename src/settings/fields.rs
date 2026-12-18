@@ -213,13 +213,6 @@ pub const FIELDS: &[FieldSpec] = &[
         kind: FieldKind::Boolean,
     },
     FieldSpec {
-        key: "unified_grid",
-        label: "Share horizontal position across workspaces",
-        hint: "Winiri’s unified-grid layout",
-        page: 4,
-        kind: FieldKind::Boolean,
-    },
-    FieldSpec {
         key: "shell_on",
         label: "Status bar",
         hint: "winiri-shell: a bar on every monitor, with panels and notifications",
@@ -368,7 +361,6 @@ pub fn initial_values(c: &Config) -> Values {
             "empty_workspace_above_first",
             c.layout.empty_workspace_above_first.to_string(),
         ),
-        ("unified_grid", c.layout.unified_grid.to_string()),
         ("shell_on", c.shell.on.to_string()),
         ("updates_check", c.updates.check_automatically.to_string()),
         (
@@ -525,7 +517,7 @@ pub fn changed_fragment(before: &Values, after: &Values) -> Result<String> {
                     "max-visible-columns {};\n",
                     number(value, 0.0, 32.0, true)?
                 )),
-                "empty_workspace_above_first" | "unified_grid" | "hide_caption_buttons" => {
+                "empty_workspace_above_first" | "hide_caption_buttons" => {
                     layout.push_str(&format!("{} {};\n", key.replace('_', "-"), boolean(value)?))
                 }
                 "border_width" => {
