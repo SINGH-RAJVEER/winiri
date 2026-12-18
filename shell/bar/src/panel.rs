@@ -64,6 +64,7 @@ pub enum PanelKind {
     Media,
     Power,
     Tray,
+    Notifications,
 }
 
 impl PanelKind {
@@ -78,6 +79,7 @@ impl PanelKind {
             PanelKind::Media => "Now playing",
             PanelKind::Power => "Power",
             PanelKind::Tray => "System tray",
+            PanelKind::Notifications => "Notifications",
         }
     }
 
@@ -91,6 +93,7 @@ impl PanelKind {
             PanelKind::Bluetooth => ("ms-settings:bluetooth", "Bluetooth & devices settings"),
             PanelKind::Media => ("ms-settings:apps-volume", "App volume settings"),
             PanelKind::Power => ("ms-settings:powersleep", "Power & sleep settings"),
+            PanelKind::Notifications => ("ms-settings:notifications", "Notification settings"),
             PanelKind::Tray => ("ms-settings:taskbar", "Taskbar settings"),
         }
     }
@@ -143,7 +146,7 @@ impl PanelKind {
                 .read(cx)
                 .state()
                 .is_some_and(|s| s.now_playing.is_some()),
-            PanelKind::Power => true,
+            PanelKind::Power | PanelKind::Notifications => true,
             PanelKind::Tray => services.tray.read(cx).state().is_some(),
         }
     }
@@ -181,6 +184,10 @@ impl PanelKind {
             PanelKind::Bluetooth => vec![cx.observe(&bluetooth, |p, _, cx| on_change(p, cx))],
             PanelKind::Media => vec![cx.observe(&media, |p, _, cx| on_change(p, cx))],
             PanelKind::Power => Vec::new(),
+            PanelKind::Notifications => {
+                let feed = s.notifications.clone();
+                vec![cx.observe(&feed, |_, _, cx| cx.notify())]
+            }
             PanelKind::Tray => {
                 let tray = s.tray.clone();
                 vec![cx.observe(&tray, |p, _, cx| on_change(p, cx))]
@@ -214,6 +221,12 @@ impl PanelKind {
                 widgets::media::panel_body(theme, state, controls, cx)
             }),
             PanelKind::Power => widgets::power_menu::panel_body(theme, controls, cx),
+            PanelKind::Notifications => widgets::notifications::panel_body(
+                theme,
+                s.notifications.read(cx).state(),
+                controls,
+                cx,
+            ),
             PanelKind::Tray => s.tray.read(cx).state().map_or_else(empty, |state| {
                 widgets::tray::panel_body(theme, state, controls, cx)
             }),

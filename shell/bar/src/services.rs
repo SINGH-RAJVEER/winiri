@@ -162,6 +162,7 @@ impl ProviderKind {
             Module::Bluetooth => Some(Self::Bluetooth),
             Module::Battery => Some(Self::Power),
             Module::Media => Some(Self::Media),
+            Module::Notifications => Some(Self::Notifications),
             Module::Tray => Some(Self::Tray),
             Module::Workspaces
             | Module::Title
@@ -266,7 +267,9 @@ impl Services {
             s.brightness.clone(),
         );
         let tray = s.tray.clone();
+        let notifications = s.notifications.clone();
         vec![
+            cx.observe(&notifications, |_, _, cx| cx.notify()),
             cx.observe(&tray, |_, _, cx| cx.notify()),
             cx.observe(&power, |_, _, cx| cx.notify()),
             cx.observe(&audio, |_, _, cx| cx.notify()),
@@ -457,6 +460,18 @@ mod tests {
             assert!(n.wants(kind), "{kind:?}");
         }
         assert!(n.wants(ProviderKind::Brightness));
+    }
+
+    #[test]
+    fn bell_and_popups_can_use_the_feed_independently() {
+        let mut c = ShellConfig::default();
+        assert_eq!(c.bar.center, [Module::Clock, Module::Notifications]);
+        c.notifications.on = false;
+        assert!(Needs::of(&c).wants(ProviderKind::Notifications));
+        c.bar.center.clear();
+        assert!(!Needs::of(&c).wants(ProviderKind::Notifications));
+        c.notifications.on = true;
+        assert!(Needs::of(&c).wants(ProviderKind::Notifications));
     }
 
     #[test]

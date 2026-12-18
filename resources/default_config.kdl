@@ -185,12 +185,11 @@ shell {
         height 32             // 16 to 128 logical pixels
         // autohide false     // keep the bar shown and reserve its space
         // Modules: workspaces, title, media, tray, network, bluetooth, volume,
-        // brightness, battery, keyboard-layout, clock, power. Click one for its
-        // panel (tray: the notification area icons; power: lock, sleep, sign out,
-        // restart, shut down). Media, tray, Bluetooth and battery hide themselves
-        // when there is nothing to show.
+        // brightness, battery, keyboard-layout, clock, notifications, power.
+        // The bell opens Windows notifications. The tray chevron shows app icons.
+        // Media, tray, Bluetooth and battery hide when there is nothing to show.
         left "workspaces"
-        center "clock"
+        center "clock" "notifications"
         right "media" "tray" "network" "bluetooth" "volume" "brightness" "battery" "power"
     }
     clock {

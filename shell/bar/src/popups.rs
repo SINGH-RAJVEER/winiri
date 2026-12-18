@@ -189,6 +189,14 @@ fn on_state(state: &NotificationsState, banners: &BannerSlot, cx: &mut App) {
     // Windows' banners are only replaced while the bar can actually read the
     // toasts; with access denied there would be no notifications at all.
     banners.set_feed_ok(state.access == Access::Allowed);
+    let enabled = cx
+        .global::<Services>()
+        .store()
+        .read(cx)
+        .shell
+        .config()
+        .notifications
+        .on;
     let host = cx.global_mut::<PopupHost>();
     // Toasts gone from Windows' list (dismissed there) leave the stack.
     let before = host.stack.len();
@@ -196,16 +204,16 @@ fn on_state(state: &NotificationsState, banners: &BannerSlot, cx: &mut App) {
         .retain(|p| state.items.iter().any(|n| n.id == p.note.id));
     let mut changed = host.stack.len() != before;
 
-    let accepts = windows_accepts_banners();
+    let accepts = enabled && windows_accepts_banners();
     let now = Instant::now();
     // Oldest first, so the newest ends up on top.
     for n in state.items.iter().rev() {
-        if host.apps.insert(n.app_id.clone()) {
+        if enabled && host.apps.insert(n.app_id.clone()) {
             banners.suppress(&n.app_id);
         }
         let pops = should_pop(n, &host.seen, host.started_unix_ms);
         host.seen.insert(n.id);
-        if !pops {
+        if !enabled || !pops {
             continue;
         }
         if !accepts {

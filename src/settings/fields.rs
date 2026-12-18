@@ -27,7 +27,7 @@ pub const PAGE_SHELL: usize = 5;
 /// The module names a bar zone accepts, for the hint.
 pub const SHELL_MODULE_HINT: &str =
     "Space-separated, in order: workspaces, title, media, network, \
-bluetooth, volume, brightness, battery, keyboard-layout, clock, power";
+bluetooth, volume, brightness, battery, keyboard-layout, clock, notifications, power";
 
 pub const FIELDS: &[FieldSpec] = &[
     FieldSpec {

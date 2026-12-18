@@ -181,6 +181,11 @@ impl Modules<'_> {
                 .filter(|_| shell.connected)
                 .map(|layout| chip(theme, layout).into_any_element()),
             Module::Clock => Some(clock(theme, self.store.time.clone()).into_any_element()),
+            Module::Notifications => {
+                let state = self.services().notifications.read(self.app).state();
+                let content = widgets::notifications::module(theme, state);
+                Some(self.button("notifications", content, PanelKind::Notifications, |b| b))
+            }
             Module::Battery => {
                 let state = self.services().power.read(self.app).state()?;
                 let content = widgets::battery::module(theme, state)?;

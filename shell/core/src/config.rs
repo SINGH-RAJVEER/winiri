@@ -12,7 +12,7 @@
 //!   "on": true,
 //!   "replace_taskbar": true,
 //!   "bar": {"position": "top", "height": 32, "autohide": true,
-//!           "left": ["workspaces"], "center": ["clock"],
+//!           "left": ["workspaces"], "center": ["clock", "notifications"],
 //!           "right": ["media", "tray", "network", "bluetooth", "volume", "brightness", "battery", "power"]},
 //!   "clock": {"format": "%a %d %b %H:%M"},
 //!   "osd": {"volume": false, "brightness": false},
@@ -89,7 +89,7 @@ impl Default for BarConfig {
             height: 32,
             autohide: true,
             left: vec![Module::Workspaces],
-            center: vec![Module::Clock],
+            center: vec![Module::Clock, Module::Notifications],
             right: vec![
                 Module::Media,
                 Module::Tray,
@@ -114,6 +114,7 @@ pub enum Module {
     Title,
     KeyboardLayout,
     Clock,
+    Notifications,
     // M2 modules (each hidden while its provider has nothing to show).
     Volume,
     Brightness,
@@ -142,6 +143,7 @@ impl Module {
         "title",
         "keyboard-layout",
         "clock",
+        "notifications",
         "volume",
         "brightness",
         "network",

@@ -490,7 +490,7 @@ shell {
         height 32               // 16 to 128 logical pixels
         autohide                // reserve no space; show at the edge (default; `autohide false`)
         left "workspaces"
-        center "clock"
+        center "clock" "notifications"
         right "media" "tray" "network" "bluetooth" "volume" "brightness" "battery" "power"
     }
     clock { format "%a %d %b %H:%M"; }   // %H %M %S %I %p %a %A %d %b %B %m %Y %y %e %%
@@ -518,7 +518,11 @@ the previous taskbar settings when it stops. Set `replace-taskbar false` to keep
 taskbar visible. The `osd` options default to off.
 A bar zone lists its modules in order, and a zone with none is empty.
 The modules are `workspaces`, `title`, `media`, `tray`, `network`, `bluetooth`, `volume`, `brightness`,
-`battery`, `keyboard-layout`, `clock` and `power`. `tray` is a chevron that opens the notification area
+`battery`, `keyboard-layout`, `clock`, `notifications` and `power`. The `notifications` bell shows how many
+notifications remain in Windows Notification Center. Click it to review them, dismiss one or clear
+them all. Dismissals also apply in Windows. The bell works even with shell pop-ups turned off.
+
+`tray` is a chevron that opens the notification area
 icons (the bar hides the taskbar, and its "show hidden icons" with it): click an icon as you would on
 the taskbar, or right-click it for its menu. Workspace pills show each workspace's number, the active one highlighted. Click
 `network`, `bluetooth`, `volume`, `brightness`, `battery` or `media` for its panel, with a link to the

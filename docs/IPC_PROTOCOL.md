@@ -1246,7 +1246,7 @@ section says `on`) shows and how.  winiri parses and validates the KDL; the shel
 file.  The shape is the contract in `shell/core/src/config.rs` (`ShellConfig`).
 
 ```json
-{"type":"shell_config_changed","data":{"config":{"on":true,"replace_taskbar":true,"bar":{"position":"top","height":32,"autohide":true,"left":["workspaces"],"center":["clock"],"right":["media","network","bluetooth","volume","battery","power"]},"clock":{"format":"%a %d %b %H:%M"},"osd":{"volume":false,"brightness":false},"notifications":{"on":true,"replace_windows":true}}}}
+{"type":"shell_config_changed","data":{"config":{"on":true,"replace_taskbar":true,"bar":{"position":"top","height":32,"autohide":true,"left":["workspaces"],"center":["clock","notifications"],"right":["media","network","bluetooth","volume","battery","power"]},"clock":{"format":"%a %d %b %H:%M"},"osd":{"volume":false,"brightness":false},"notifications":{"on":true,"replace_windows":true}}}}
 ```
 
 | Field | Type | Description |
@@ -1256,7 +1256,7 @@ file.  The shape is the contract in `shell/core/src/config.rs` (`ShellConfig`).
 | `config.bar.position` | `"top"` or `"bottom"` | The edge of every monitor the bar sits on |
 | `config.bar.height` | `number` | Logical pixels, 16 to 128 |
 | `config.bar.autohide` | `bool` | The bar reserves no space and shows when the pointer reaches its edge (default `true`) |
-| `config.bar.left`, `config.bar.center`, `config.bar.right` | `string[]` | The modules of each zone, in order: `workspaces`, `title`, `keyboard-layout`, `clock`, `volume`, `network`, `bluetooth`, `battery`, `media`, `tray`, `power` (a later winiri may add names; a client skips the ones it does not know) |
+| `config.bar.left`, `config.bar.center`, `config.bar.right` | `string[]` | The modules of each zone, in order: `workspaces`, `title`, `keyboard-layout`, `clock`, `notifications`, `volume`, `network`, `bluetooth`, `battery`, `media`, `tray`, `power` (a later winiri may add names; a client skips the ones it does not know) |
 | `config.clock.format` | `string` | strftime-style, never empty |
 | `config.osd.volume`, `config.osd.brightness` | `bool` | Replace the Windows volume / brightness on-screen display |
 | `config.notifications.on` | `bool` | The shell shows app notifications (default `true`) |

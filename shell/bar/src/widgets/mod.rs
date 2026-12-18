@@ -8,6 +8,7 @@ pub mod bluetooth;
 pub mod brightness;
 pub mod media;
 pub mod network;
+pub mod notifications;
 pub mod power_menu;
 pub mod tray;
 pub mod volume;
