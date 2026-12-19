@@ -20,8 +20,7 @@
 //!    on the monitor they are on, so that starting winiri does not move them around.
 //!
 //! Whether the window floats: an explicit `open-floating` rule decides; else a dialog
-//! floats, an application window tiles (a fixed height it asks for is kept by its tile),
-//! and a window without a title bar floats only when its height is fixed (a splash screen).
+//! or fixed-size window floats. A fixed height alone floats only a borderless window.
 
 use super::*;
 use crate::window::{OpenRole, ResolvedWindowRules};
@@ -90,6 +89,16 @@ impl TilingEngine {
         target: &AddWindowTarget,
         at_startup: bool,
     ) -> OpenPlacement {
+        // Fullscreen apps also drop their frame and maximize button. Keep them
+        // in the strip so the regular fullscreen tracking can take over.
+        let role = if role == OpenRole::FixedStyle
+            && self.monitors.iter().any(|(_, monitor)| {
+                crate::backend::hooks::covers_monitor(window.bounds, monitor.bounds)
+            }) {
+            OpenRole::Popup
+        } else {
+            role
+        };
         let floating = native_bounds::open_floating(limits, rules.open_floating, rules.float, role);
         let dialog_owner = (role == OpenRole::Transient && rules.open_floating != Some(false))
             .then(|| WindowId::new(root_owner_of(window.hwnd)))
@@ -287,6 +296,57 @@ mod tests {
         assert!(!engine.is_floating(id));
         assert_eq!(engine.locate_window(id).map(|(o, _, _)| o), Some(left));
         assert_eq!(engine.effective_window_limits(id).max_height, 300);
+    }
+
+    #[test]
+    fn fixed_windows_skip_full_width_preview_and_keep_their_size() {
+        let backend = BackendHandle::default_for_test();
+        for (hwnd, role) in [(9551, OpenRole::App), (9552, OpenRole::FixedStyle)] {
+            let (mut engine, _, _) = two_monitors();
+            engine.config.default_column_width =
+                Some(Some(crate::config::types::SizeSpec::Proportion(1.0)));
+            test_support::set_role(hwnd, role);
+            let frame = Rect::new(20, 30, 210, 120);
+            let app = window(hwnd, frame);
+            let mut seed = fixed_height(120);
+            if role == OpenRole::App {
+                seed.bounds.min_width = 210;
+                seed.bounds.max_width = 210;
+            } else {
+                seed.bounds = NativeBounds::default();
+            }
+            assert!(engine
+                .preview_window_placement(&app, seed, &backend)
+                .is_none());
+            engine.add_window_with_native_bounds(app, &backend, false, Some(seed));
+            assert_eq!(
+                engine.float_rect_of(WindowId::new(hwnd)),
+                Some(Rect::new(855, 460, 210, 120))
+            );
+        }
+    }
+
+    #[test]
+    fn fixed_style_can_be_tiled_explicitly_and_does_not_capture_fullscreen_apps() {
+        let (engine, _, _) = two_monitors();
+        for (frame, explicit) in [
+            (Rect::new(0, 0, 1920, 1080), None),
+            (Rect::new(0, 0, 500, 300), Some(false)),
+        ] {
+            let rules = ResolvedWindowRules {
+                open_floating: explicit,
+                ..Default::default()
+            };
+            let open = engine.decide_open(
+                &window(9553, frame),
+                OpenRole::FixedStyle,
+                &rules,
+                rules::RuleLimits::default(),
+                &AddWindowTarget::Auto,
+                false,
+            );
+            assert!(!open.floating);
+        }
     }
 
     #[test]

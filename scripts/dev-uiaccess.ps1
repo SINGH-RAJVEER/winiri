@@ -9,12 +9,13 @@
 #             build with scripts/sign-windows.ps1 and copies it to
 #             "%ProgramFiles%\Winiri uiAccess dev". It never touches an installed Winiri.
 #   -Check    (not elevated) reports whether the dev install would get UI access, and
-#             whether the running winiri.exe has it (from its startup log line).
+#             whether the running winiri.exe has it (from its process token over IPC).
 #   -Remove   (elevated) deletes the dev install and every copy of the certificate.
 #
 # Build first, with uiAccess requested in winiri.exe's manifest (see docs/ELEVATION.md):
 #
 #   $env:WINIRI_UIACCESS = '1'; cargo build --release --bins; Remove-Item Env:\WINIRI_UIACCESS
+#   cargo build --release --manifest-path shell/Cargo.toml -p winiri-shell
 #
 # Then start it through the shell (Start menu, Explorer, Start-Process), never by a plain
 # CreateProcess: `Start-Process "$env:ProgramFiles\Winiri uiAccess dev\winiri.exe"`.
@@ -28,8 +29,9 @@ param(
     [Parameter(ParameterSetName = 'Remove', Mandatory = $true)][switch]$Remove,
     [Parameter(ParameterSetName = 'Check')][switch]$Check,
     # The build to install: the directory holding winiri.exe, winiri-ctl.exe and
-    # winiri-settings.exe (and winiri-shell.exe, when built).
-    [Parameter(ParameterSetName = 'Install')][string]$Bin = (Join-Path $PSScriptRoot '..\target\release')
+    # winiri-settings.exe. The shell normally builds in its own workspace.
+    [Parameter(ParameterSetName = 'Install')][string]$Bin = (Join-Path $PSScriptRoot '..\target\release'),
+    [Parameter(ParameterSetName = 'Install')][string]$ShellBin
 )
 
 Set-StrictMode -Version Latest
@@ -49,18 +51,12 @@ $subject = 'CN=Winiri uiAccess dev (this PC only)'
 function Get-DevCertificates([string]$Store) {
     @(Get-ChildItem -Path $Store -ErrorAction SilentlyContinue | Where-Object { $_.FriendlyName -eq $friendlyName -or $_.Subject -eq $subject })
 }
-function Test-AsksForUiAccess([string]$Path) {
-    # The manifest is embedded as UTF-8 text.
-    $bytes = [IO.File]::ReadAllBytes($Path)
-    [Text.Encoding]::UTF8.GetString($bytes).Contains('uiAccess="true"')
-}
 # The running daemon's identity (pid, executable) over IPC, or $null. A normal process
 # can't read the image path of a uiAccess process, so the daemon is asked instead.
 function Get-RunningDaemon {
     $ctl = Join-Path $installDir 'winiri-ctl.exe'
-    if (-not (Test-Path -LiteralPath $ctl)) { $ctl = (Get-Command winiri-ctl.exe -ErrorAction SilentlyContinue).Source }
-    if (-not $ctl) { return $null }
-    $answer = & $ctl --timeout 2 raw-request '{"type":"settings_status"}' 2>$null
+    if (-not (Test-Path -LiteralPath $ctl -PathType Leaf)) { return $null }
+    $answer = '{"type":"settings_status"}' | & $ctl --timeout 2 raw-request - 2>$null
     if ($LASTEXITCODE -ne 0 -or -not $answer) { return $null }
     $json = ($answer -join "`n") | ConvertFrom-Json
     if ($json.success) { $json.result } else { $null }
@@ -76,11 +72,20 @@ switch ($PSCmdlet.ParameterSetName) {
     'Install' {
         Assert-Elevated
         $Bin = (Get-Item -LiteralPath $Bin).FullName
-        foreach ($name in $executables[0..2]) {
-            if (-not (Test-Path -LiteralPath (Join-Path $Bin $name) -PathType Leaf)) { throw "Missing $name in $Bin." }
+        if (-not $ShellBin) {
+            $ShellBin = if (Test-Path -LiteralPath (Join-Path $Bin 'winiri-shell.exe') -PathType Leaf) {
+                $Bin
+            } else { Join-Path $PSScriptRoot '..\shell\target\release' }
         }
-        if (-not (Test-AsksForUiAccess (Join-Path $Bin 'winiri.exe'))) {
-            throw "winiri.exe in $Bin does not ask for uiAccess. Build it with WINIRI_UIACCESS=1 (see the top of this script)."
+        $sources = foreach ($name in $executables) {
+            $dir = if ($name -eq 'winiri-shell.exe') { $ShellBin } else { $Bin }
+            $source = Join-Path $dir $name
+            if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { throw "Missing $source." }
+            $source
+        }
+        & (Join-Path $PSScriptRoot 'ci\assert-daemon-manifest.ps1') (Join-Path $Bin 'winiri.exe') -UiAccess
+        if ((Test-Path -LiteralPath $installDir) -and -not (Test-Path -LiteralPath $marker -PathType Leaf)) {
+            throw "$installDir was not created by this script; it is left alone."
         }
         Stop-IfRunningFromDevInstall
 
@@ -108,12 +113,9 @@ switch ($PSCmdlet.ParameterSetName) {
         New-Item -ItemType Directory -Path $stage | Out-Null
         try {
             $files = @()
-            foreach ($name in $executables) {
-                $source = Join-Path $Bin $name
-                if (Test-Path -LiteralPath $source -PathType Leaf) {
-                    Copy-Item -LiteralPath $source -Destination $stage
-                    $files += Join-Path $stage $name
-                }
+            foreach ($source in $sources) {
+                Copy-Item -LiteralPath $source -Destination $stage
+                $files += Join-Path $stage (Split-Path $source -Leaf)
             }
             $env:WINIRI_SIGNING_THUMBPRINT = $certificate.Thumbprint
             $env:WINIRI_SIGNING_NO_TIMESTAMP = '1'
@@ -154,23 +156,22 @@ switch ($PSCmdlet.ParameterSetName) {
         $daemon = Join-Path $installDir 'winiri.exe'
         Report 'dev install' (Test-Path -LiteralPath $daemon) $installDir
         if (Test-Path -LiteralPath $daemon) {
-            Report 'winiri.exe asks for uiAccess' (Test-AsksForUiAccess $daemon) ''
+            & (Join-Path $PSScriptRoot 'ci\assert-daemon-manifest.ps1') $daemon -UiAccess
             foreach ($name in $executables) {
                 $path = Join-Path $installDir $name
-                if (Test-Path -LiteralPath $path) {
+                if (Test-Path -LiteralPath $path -PathType Leaf) {
                     $signature = Get-AuthenticodeSignature -LiteralPath $path
-                    Report "$name signature" ($signature.Status -eq 'Valid') "$($signature.Status) $($signature.SignerCertificate.Subject)"
-                }
+                    Report "$name signature" ($signature.Status -eq 'Valid') "$($signature.Status)"
+                } else { Report "$name installed" $false 'missing' }
             }
         }
         # A normal process can't read the image path of a uiAccess one: ask the daemon.
         $running = Get-RunningDaemon
-        $fromDev = @($running | Where-Object { $_.executable.StartsWith($installDir + '\', [StringComparison]::OrdinalIgnoreCase) })
-        Report 'winiri.exe running from the dev install' ($fromDev.Count -gt 0) $(if ($running) { "pid $($running.pid) $($running.executable)" } else { 'no Winiri answers over IPC' })
-        $log = Join-Path $env:LOCALAPPDATA 'winiri\winiri.log'
-        if ($fromDev.Count -and (Test-Path -LiteralPath $log)) {
-            $line = Select-String -LiteralPath $log -Pattern 'UI access: |running as administrator - ' | Select-Object -Last 1
-            Report 'it has UI access (log)' ($null -ne $line -and $line.Line -match 'UI access: on') $(if ($line) { $line.Line.Trim() } else { 'no startup line in the log' })
+        $fromDev = $null -ne $running -and $running.executable -eq $daemon
+        Report 'winiri.exe running from the dev install' $fromDev $(if ($running) { "pid $($running.pid) $($running.executable)" } else { 'no response from the dev client' })
+        if ($fromDev) {
+            $flag = $running.PSObject.Properties['ui_access']
+            Report 'daemon token has UI access' ($null -ne $flag -and $flag.Value -is [bool] -and $flag.Value) $(if (-not $flag) { 'rebuild the dev daemon' } else { '' })
         }
         if (-not $ok) { exit 1 }
     }

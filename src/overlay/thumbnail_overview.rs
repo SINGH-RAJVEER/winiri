@@ -420,6 +420,35 @@ fn workspace_caption(card: Rect, previous_bottom: i32, text_height: u32) -> Opti
     })
 }
 
+/// A handle that DWM can no longer query or update must be registered again.
+/// Dropping the entry releases the old registration before the next attempt.
+#[cfg(any(target_os = "windows", test))]
+fn sync_thumbnail<T>(
+    thumbnails: &mut HashMap<WindowId, T>,
+    id: WindowId,
+    register: impl FnOnce() -> Option<T>,
+    apply: impl FnOnce(&mut T) -> bool,
+) -> Option<&T> {
+    let thumbnail = match thumbnails.entry(id) {
+        std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+        std::collections::hash_map::Entry::Vacant(entry) => entry.insert(register()?),
+    };
+    if !apply(thumbnail) {
+        thumbnails.remove(&id);
+        return None;
+    }
+    thumbnails.get(&id)
+}
+
+/// A source can still be waking up when the camera publishes its last frame.
+/// Give it time to become drawable, but don't poll a dead HWND indefinitely.
+#[cfg(any(target_os = "windows", test))]
+fn retry_delay(attempt: usize, missing: bool) -> Option<u32> {
+    missing
+        .then(|| [50, 100, 200, 400, 800, 1600].get(attempt).copied())
+        .flatten()
+}
+
 #[cfg(target_os = "windows")]
 mod win {
     use super::*;
@@ -431,7 +460,7 @@ mod win {
     use std::time::{Duration, Instant};
     use windows::core::PCWSTR;
     use windows::Win32::Foundation::{
-        BOOL, COLORREF, HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM,
+        BOOL, COLORREF, HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
     };
     use windows::Win32::Graphics::Dwm::{
         DwmFlush, DwmQueryThumbnailSourceSize, DwmRegisterThumbnail, DwmUnregisterThumbnail,
@@ -449,6 +478,7 @@ mod win {
     const DRAG_DWELL: usize = 1;
     const LONG_PRESS: usize = 2;
     const HANDOFF: usize = 3;
+    const RETRY_THUMBNAILS: usize = 4;
     const HANDOFF_TIMEOUT: Duration = Duration::from_millis(100);
     const REFRESH: u32 = WM_APP + 0x219;
     const BACKDROP: u32 = 0x0018_1210;
@@ -597,7 +627,15 @@ mod win {
         handle: isize,
         geometry: Option<(Rect, Rect)>,
     }
+    impl Drop for Thumbnail {
+        fn drop(&mut self) {
+            unsafe {
+                let _ = DwmUnregisterThumbnail(self.handle);
+            }
+        }
+    }
     struct Host {
+        retry_attempt: usize,
         session: Arc<Session>,
         scene: Arc<OverviewFrame>,
         bounds: Rect,
@@ -614,11 +652,6 @@ mod win {
     impl Drop for Host {
         fn drop(&mut self) {
             self.session.hwnd.store(0, Ordering::Release);
-            for (_, thumbnail) in self.thumbnails.drain() {
-                unsafe {
-                    let _ = DwmUnregisterThumbnail(thumbnail.handle);
-                }
-            }
         }
     }
     impl Host {
@@ -653,13 +686,9 @@ mod win {
                 || self.scene.wallpaper != scene.wallpaper;
             self.bounds = bounds;
             self.scene = scene;
-            self.thumbnails.retain(|id, thumbnail| {
-                let keep = self.scene.tiles.contains_key(id);
-                if !keep {
-                    let _ = DwmUnregisterThumbnail(thumbnail.handle);
-                }
-                keep
-            });
+            self.thumbnails
+                .retain(|id, _| self.scene.tiles.contains_key(id));
+            let mut missing = false;
             self.hit_tiles.clear();
             for (&id, tile) in &self.scene.tiles {
                 if self.session.closed.load(Ordering::Acquire) {
@@ -676,44 +705,61 @@ mod win {
                         _ => Some(visible),
                     }
                 });
-                let thumbnail = match self.thumbnails.entry(id) {
-                    std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
-                    std::collections::hash_map::Entry::Vacant(entry) => {
-                        let Ok(handle) = DwmRegisterThumbnail(hwnd, HWND(id.as_isize() as *mut _))
-                        else {
-                            continue;
-                        };
-                        entry.insert(Thumbnail {
+                let thumbnail = sync_thumbnail(
+                    &mut self.thumbnails,
+                    id,
+                    || {
+                        let handle =
+                            DwmRegisterThumbnail(hwnd, HWND(id.as_isize() as *mut _)).ok()?;
+                        Some(Thumbnail {
                             handle,
                             geometry: None,
                         })
-                    }
-                };
-                let geometry = visible.and_then(|visible| {
-                    let size: SIZE = DwmQueryThumbnailSourceSize(thumbnail.handle).ok()?;
-                    source_crop(rect, bounds, visible, (size.cx, size.cy))
-                });
-                if thumbnail.geometry != geometry {
-                    let mut props = DWM_THUMBNAIL_PROPERTIES {
-                        dwFlags: DWM_TNP_VISIBLE,
-                        fVisible: BOOL(0),
-                        ..Default::default()
-                    };
-                    if let Some((dst, src)) = geometry {
-                        props.dwFlags |= DWM_TNP_RECTDESTINATION
-                            | DWM_TNP_RECTSOURCE
-                            | DWM_TNP_OPACITY
-                            | DWM_TNP_SOURCECLIENTAREAONLY;
-                        props.rcDestination = native_rect(dst);
-                        props.rcSource = native_rect(src);
-                        props.opacity = super::row_opacity(&self.scene.context.workspaces, clip);
-                        props.fVisible = BOOL(1);
-                        props.fSourceClientAreaOnly = BOOL(0);
-                    }
-                    if DwmUpdateThumbnailProperties(thumbnail.handle, &props).is_ok() {
+                    },
+                    |thumbnail| {
+                        let geometry = if let Some(visible) = visible {
+                            let Ok(size) = DwmQueryThumbnailSourceSize(thumbnail.handle) else {
+                                return false;
+                            };
+                            let Some(crop) = source_crop(rect, bounds, visible, (size.cx, size.cy))
+                            else {
+                                return false;
+                            };
+                            Some(crop)
+                        } else {
+                            None
+                        };
+                        if thumbnail.geometry == geometry {
+                            return true;
+                        }
+                        let mut props = DWM_THUMBNAIL_PROPERTIES {
+                            dwFlags: DWM_TNP_VISIBLE,
+                            fVisible: BOOL(0),
+                            ..Default::default()
+                        };
+                        if let Some((dst, src)) = geometry {
+                            props.dwFlags |= DWM_TNP_RECTDESTINATION
+                                | DWM_TNP_RECTSOURCE
+                                | DWM_TNP_OPACITY
+                                | DWM_TNP_SOURCECLIENTAREAONLY;
+                            props.rcDestination = native_rect(dst);
+                            props.rcSource = native_rect(src);
+                            props.opacity =
+                                super::row_opacity(&self.scene.context.workspaces, clip);
+                            props.fVisible = BOOL(1);
+                            props.fSourceClientAreaOnly = BOOL(0);
+                        }
+                        if DwmUpdateThumbnailProperties(thumbnail.handle, &props).is_err() {
+                            return false;
+                        }
                         thumbnail.geometry = geometry;
-                    }
-                }
+                        true
+                    },
+                );
+                let Some(thumbnail) = thumbnail else {
+                    missing |= visible.is_some();
+                    continue;
+                };
                 if let Some((dst, _)) = thumbnail.geometry {
                     let rect = Rect::new(
                         bounds.loc.x + dst.loc.x,
@@ -747,6 +793,11 @@ mod win {
             }
             if self.session.closed.load(Ordering::Acquire) {
                 return;
+            }
+            if let Some(delay) = retry_delay(self.retry_attempt, missing) {
+                SetTimer(hwnd, RETRY_THUMBNAILS, delay, None);
+            } else {
+                let _ = KillTimer(hwnd, RETRY_THUMBNAILS);
             }
             // Session-local properties let the live harness assert real DWM
             // registrations and focus geometry, rather than trusting screenshots.
@@ -1087,6 +1138,7 @@ mod win {
         let scene = session.scene.lock().clone();
         let bounds = scene.context.bounds;
         let mut host = Box::new(Host {
+            retry_attempt: 0,
             session: session.clone(),
             scene,
             bounds,
@@ -1155,6 +1207,7 @@ mod win {
         // synchronously re-enter this WndProc on the owning thread.
         match msg {
             REFRESH => {
+                (*ptr).retry_attempt = 0;
                 refresh(ptr, hwnd);
                 LRESULT(0)
             }
@@ -1252,6 +1305,15 @@ mod win {
                 }
                 LRESULT(0)
             }
+            WM_TIMER if w.0 == RETRY_THUMBNAILS => {
+                let _ = KillTimer(hwnd, RETRY_THUMBNAILS);
+                let session = (*ptr).session.clone();
+                if !session.closed.load(Ordering::Acquire) && session.handoff.lock().is_none() {
+                    (*ptr).retry_attempt += 1;
+                    (*ptr).update(hwnd);
+                }
+                LRESULT(0)
+            }
             WM_TIMER if w.0 == LONG_PRESS => {
                 stop_long_press(&mut *ptr, hwnd);
                 if (*ptr).pointer.long_press() {
@@ -1332,6 +1394,31 @@ pub use win::DwmThumbnailOverview;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_registration_and_stale_handles_recover_on_the_same_scene() {
+        let mut handles = HashMap::new();
+        let id = WindowId::new(42);
+        assert!(sync_thumbnail(&mut handles, id, || None, |_| unreachable!()).is_none());
+        assert_eq!(
+            sync_thumbnail(&mut handles, id, || Some(7), |_| true),
+            Some(&7)
+        );
+        assert!(sync_thumbnail(&mut handles, id, || unreachable!(), |_| false).is_none());
+        assert!(handles.is_empty());
+        assert_eq!(
+            sync_thumbnail(&mut handles, id, || Some(9), |_| true),
+            Some(&9)
+        );
+    }
+
+    #[test]
+    fn retries_stop_on_recovery_or_a_permanently_missing_source() {
+        assert_eq!(retry_delay(0, true), Some(50));
+        assert_eq!(retry_delay(1, true), Some(100));
+        assert_eq!(retry_delay(1, false), None);
+        assert_eq!(retry_delay(6, true), None);
+    }
 
     #[test]
     fn a_preview_flush_against_the_focused_tile_leaves_its_ring_visible() {

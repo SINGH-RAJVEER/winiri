@@ -1476,6 +1476,23 @@ impl BackendHandle {
         Ok(())
     }
 
+    /// Called on the slow reconciliation pass, never on animation frames. A queued
+    /// show can fail to land or its SHOW notification can be lost.
+    pub(crate) fn reconcile_requested_show(&self, hwnd: isize) {
+        let native = HWND(hwnd as *mut std::ffi::c_void);
+        if hidden::owns_native_hide(hwnd) {
+            if unsafe { IsWindowVisible(native).as_bool() } {
+                hidden::acknowledge_show(hwnd);
+            } else if unsafe { IsWindow(native).as_bool() } {
+                hidden::abandon_show(hwnd);
+                let _ = self.show_window(hwnd, true);
+            }
+        } else if cloak::owned(hwnd) && overview_hold::wanted(hwnd).is_none() {
+            // show_window also respects a compositor transition's temporary cloak.
+            let _ = self.show_window(hwnd, true);
+        }
+    }
+
     pub(crate) fn is_window_hidden_by_app(&self, hwnd: isize) -> bool {
         let native = HWND(hwnd as *mut std::ffi::c_void);
         (unsafe { !IsWindowVisible(native).as_bool() && IsWindow(native).as_bool() })
@@ -2251,6 +2268,28 @@ mod tests {
             !backend.is_window_shown(hwnd),
             "the application's hide stands"
         );
+        backend.reconcile_requested_show(hwnd);
+        assert!(!backend.is_window_shown(hwnd));
+
+        // Simulate an ordinary workspace hide whose queued show never landed.
+        // A second request must reach Windows even without a SHOW event.
+        cloak::set_app_owns_visibility(hwnd, false);
+        hidden::note_hidden(hwnd, true, false);
+        assert!(hidden::request_show(hwnd, true));
+        backend.reconcile_requested_show(hwnd);
+        // ShowWindowAsync posts to the owning thread, which is this test.
+        use windows::Win32::UI::WindowsAndMessaging::{
+            DispatchMessageW, PeekMessageW, MSG, PM_REMOVE,
+        };
+        let mut msg = MSG::default();
+        unsafe {
+            while PeekMessageW(&mut msg, native.0, 0, 0, PM_REMOVE).as_bool() {
+                DispatchMessageW(&msg);
+            }
+        }
+        assert!(backend.is_window_shown(hwnd));
+        backend.reconcile_requested_show(hwnd);
+        assert!(!hidden::owns_native_hide(hwnd));
     }
 
     /// After mark_self_applied, is_self_applied_recent must return true.

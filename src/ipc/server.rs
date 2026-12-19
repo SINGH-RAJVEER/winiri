@@ -94,6 +94,11 @@ mod settings_status_tests {
         assert_eq!(reply["success"], true);
         assert_eq!(reply["result"]["config_path"], r"C:\Users\owner\custom.kdl");
         assert_eq!(reply["result"]["pid"], std::process::id());
+        use crate::backend::privilege::AdminWindowAccess;
+        assert_eq!(
+            reply["result"]["ui_access"],
+            AdminWindowAccess::current() == AdminWindowAccess::UiAccess
+        );
         assert_eq!(reply["result"]["version"], crate::version_string());
         assert!(is_query(&IpcMessage::SettingsStatus));
         assert!(rx.try_recv().is_err());
@@ -923,6 +928,7 @@ impl IpcServer {
                 serde_json::json!({"success":false,"error":"example error requested by ReturnError"})
             }
             IpcMessage::SettingsStatus => {
+                use crate::backend::privilege::AdminWindowAccess;
                 let (revision, failed, error) = {
                     let state = self.last_config.lock();
                     match state.1.as_ref() {
@@ -941,6 +947,7 @@ impl IpcServer {
                     config_error: error,
                     config_revision: revision,
                     update_available: crate::update::available().is_some(),
+                    ui_access: AdminWindowAccess::current() == AdminWindowAccess::UiAccess,
                 };
                 serde_json::json!({"success":true,"result":identity})
             }

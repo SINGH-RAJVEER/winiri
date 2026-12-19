@@ -160,6 +160,12 @@ try {
     try { $default = & $helper @defaultArgs } finally { Pop-Location }
     Assert ($default.Zip -ceq (Join-Path $root "default-source\winiri-${tag}-x86_64-pc-windows-msvc.zip")) 'Relative Out did not use caller location'
     Assert (Test-Path -LiteralPath $default.Zip -PathType Leaf) 'Default SourceRoot failed'
+    # Refuse UI access before reading any payload, signer or compiler.
+    $setup = Join-Path $repo 'scripts\package-windows.ps1'
+    $setupArgs = @{ Bin = $bin; Out = $root; Target = 'x86_64-pc-windows-msvc'; Compiler = 'unused'; BuildCommit = '1234567' }
+    Assert-Throws { & $setup @setupArgs -UiAccess } 'requires a signed, non-fixture installer'
+    Assert-Throws { & $setup @setupArgs -RequireTrusted } 'requires -Sign'
+    Assert-Throws { & $setup @setupArgs -UiAccess -Sign -FixtureRoot $root } 'requires a signed, non-fixture installer'
     Write-Host 'Package-release fixture tests passed (x64 and ARM64; no compilation).'
 } finally {
     Remove-Item -LiteralPath $root -Recurse -Force

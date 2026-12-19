@@ -1800,14 +1800,8 @@ impl TilingEngine {
         let effective = self
             .native_limits(window_id)
             .merge(rules::RuleLimits::of(&rules));
-        let open = self.decide_open(
-            &window,
-            self.open_role_of(hwnd),
-            &rules,
-            effective,
-            &target,
-            at_startup,
-        );
+        let role = self.open_role_of(hwnd);
+        let open = self.decide_open(&window, role, &rules, effective, &target, at_startup);
         rules.float = open.floating;
         // How winiri may hide it later: cloaked, when its application hides it to be done
         // with it (`SW_HIDE` would swallow that hide).
@@ -1841,7 +1835,8 @@ impl TilingEngine {
                     .get(&output_id)
                     .map_or(0, |m| m.active_workspace)
             });
-            let mut rect = self.open_float_rect(window_id, output_id, &window, &rules, at_startup);
+            let mut rect =
+                self.open_float_rect(window_id, output_id, &window, &rules, at_startup, role);
             if !at_startup && rules.policy.default_floating_position.is_none() {
                 if let Some(owner) = dialog_owner.and_then(Self::live_window_rect) {
                     rect.loc.x = owner.loc.x + (owner.size.w as i32 - rect.size.w as i32) / 2;
@@ -2462,6 +2457,19 @@ impl TilingEngine {
         self.suspend_window(window_id, backend, false);
     }
 
+    /// Repair missed notifications without showing minimized or tray-hidden apps.
+    pub fn reconcile_window_visibility(&mut self, backend: &BackendHandle) -> bool {
+        let managed: Vec<_> = self.tiled_windows.keys().copied().collect();
+        let mut changed = false;
+        for id in managed {
+            changed |= self.sync_app_window_visibility(id, backend);
+            if !self.is_minimized(id) && self.applied_state.get(&id).is_some_and(|s| s.visible) {
+                backend.reconcile_requested_show(id.as_isize());
+            }
+        }
+        changed
+    }
+
     /// Resolve queued hide/show notices against the current HWND state.
     pub fn sync_app_window_visibility(
         &mut self,
@@ -2472,10 +2480,12 @@ impl TilingEngine {
             return false;
         }
         let hwnd = window_id.as_isize();
-        if self.is_hidden_by_app(window_id) {
+        // A restore can arrive without MINIMIZEEND. Both kinds of suspended
+        // windows rejoin the layout only once Windows shows a non-iconic HWND.
+        if self.is_minimized(window_id) && backend.is_window_shown(hwnd) {
             self.restore_window(window_id, backend);
-            !self.is_hidden_by_app(window_id)
-        } else if backend.is_window_hidden_by_app(hwnd) {
+            !self.is_minimized(window_id)
+        } else if !self.is_hidden_by_app(window_id) && backend.is_window_hidden_by_app(hwnd) {
             // If Winiri had cloaked this window, the app's hide now keeps it out of view.
             // The shell may drop its view of a window its application hides: when the
             // uncloak fails, the record stays and the next show tries again.
@@ -6778,6 +6788,13 @@ impl TilingEngine {
     /// keeps its own horizontal camera, so opening the overview does not reset the
     /// view offset.
     pub fn enter_overview(&mut self, backend: &BackendHandle) {
+        if !self.is_overview() {
+            // The event-driven reconciliation timer may already be asleep.
+            // Repair suspended sources before building the first preview list.
+            for id in self.minimized.keys().copied().collect::<Vec<_>>() {
+                self.sync_app_window_visibility(id, backend);
+            }
+        }
         if self.thumbnail_overview.is_some() {
             self.enter_workspace_overview(backend);
             return;
@@ -11826,7 +11843,7 @@ mod tests {
         use windows::Win32::Foundation::HWND;
         use windows::Win32::UI::WindowsAndMessaging::{
             CreateWindowExW, DestroyWindow, GetWindowLongW, ShowWindow, GWL_STYLE, SW_HIDE,
-            SW_SHOWNA, WS_CAPTION, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
+            SW_SHOWNA, WS_CAPTION, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP, WS_THICKFRAME,
         };
 
         struct TestWindow {
@@ -11845,7 +11862,7 @@ mod tests {
                     WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
                     w!("STATIC"),
                     w!("Winiri tray close test"),
-                    WS_POPUP | WS_CAPTION,
+                    WS_POPUP | WS_CAPTION | WS_THICKFRAME,
                     monitor_rect.loc.x,
                     monitor_rect.loc.y,
                     800,
@@ -11889,6 +11906,27 @@ mod tests {
         assert!(engine.sync_app_window_visibility(id, &backend));
         assert_eq!(column_windows(&engine, output), vec![vec![101], vec![hwnd]]);
         assert!(!engine.sync_app_window_visibility(id, &backend));
+
+        // Simulate MINIMIZESTART followed by a native restore whose END
+        // notification never reached the engine.
+        use windows::Win32::UI::WindowsAndMessaging::{SW_SHOWMINNOACTIVE, SW_SHOWNOACTIVATE};
+        let _ = unsafe { ShowWindow(native.hwnd, SW_SHOWMINNOACTIVE) };
+        engine.minimize_window(id, &backend);
+        assert!(!engine.reconcile_window_visibility(&backend));
+        assert!(engine.is_minimized(id));
+        let _ = unsafe { ShowWindow(native.hwnd, SW_SHOWNOACTIVATE) };
+        assert!(engine.reconcile_window_visibility(&backend));
+        assert_eq!(column_windows(&engine, output), vec![vec![101], vec![hwnd]]);
+
+        // A stale minimize arriving after Windows restored the HWND must
+        // not suppress the first overview frame, even with the timer idle.
+        engine.minimize_window(id, &backend);
+        let sink = crate::overlay::MockThumbnailOverview::new();
+        engine.thumbnail_overview = Some(sink.clone());
+        engine.enter_overview(&backend);
+        assert!(!engine.is_minimized(id));
+        assert_eq!(sink.registered_count(), 2);
+        engine.exit_overview(&backend);
 
         let _ = unsafe { ShowWindow(native.hwnd, SW_HIDE) };
         engine.restore_all(&backend);

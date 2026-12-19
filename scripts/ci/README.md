@@ -126,8 +126,7 @@ environment, never the command line:
 | `WINIRI_SIGNING_NO_TIMESTAMP=1` | skip the timestamp (offline local tests only) |
 
 In `release.yml`, **Sign release binaries** signs `winiri.exe`, `winiri-ctl.exe`,
-`winiri-settings.exe` and `winiri-shell.exe` in place before packaging, so the ZIP and the
-installer carry the same signed bytes. `package-windows.ps1 -Sign` then refuses a payload
+`winiri-settings.exe` and `winiri-shell.exe` before packaging. `package-windows.ps1 -Sign -RequireTrusted` refuses an untrusted payload or one
 not signed by that certificate, signs the setup program and its uninstaller through Inno
 Setup's `SignTool` hook, and records the signer in the installer manifest (`signing`).
 
@@ -137,6 +136,14 @@ is built unsigned, as before, and the run shows an *Unsigned release* warning. A
 certificate that chains to a root Windows trusts is required for `uiAccess`
 ([#5](https://github.com/SINGH-RAJVEER/winiri/issues/5)); a self-signed one only works on
 machines that trust it by hand.
+
+After testing the signed build, set the repository **variable** `WINIRI_UIACCESS=1`
+to enable UI access for the installer. This mode requires trusted signatures, including
+on Setup and its uninstaller. CI saves the ordinary daemon for the ZIP before it rebuilds
+and signs the installer daemon. It checks both embedded manifests with the Windows SDK's
+`mt.exe`. Setup requires the default Program Files\Winiri directory, including on repair
+and upgrade. The installer inventory records `ui_access`. Leave the variable unset or
+set it to `0` for ordinary builds.
 
 `scripts/ci/test-sign-windows.ps1` tests the script with a throwaway self-signed
 certificate (no administrator rights, no network) and removes it again; CI runs it.

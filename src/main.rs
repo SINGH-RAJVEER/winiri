@@ -2111,11 +2111,7 @@ fn reconcile_visible_windows(
         // Repair visibility after missed notices and after Windows re-shows an
         // inactive window. Avoid blocking IPC or hotkey handlers.
         let changed = engine.try_write().is_some_and(|mut eng| {
-            let managed: Vec<_> = eng.tiled_windows().keys().copied().collect();
-            let mut changed = false;
-            for id in managed {
-                changed |= eng.sync_app_window_visibility(id, handle);
-            }
+            let changed = eng.reconcile_window_visibility(handle);
             eng.reconcile_tiled_window_frames(handle);
             eng.apply_all(handle);
             changed

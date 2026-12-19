@@ -328,11 +328,15 @@ pub fn cloak(hwnd: isize) -> bool {
     }
 }
 
+pub(super) fn owned(hwnd: isize) -> bool {
+    CLOAKED.lock().contains(&hwnd)
+}
+
 /// Uncloak `hwnd` if this run cloaked it.  A window the shell would not let go of stays on
 /// the list, so that the next show tries again instead of leaving it invisible for good.
 /// Returns false only in that case: the window is still cloaked by this run.
 pub fn uncloak(hwnd: isize) -> bool {
-    if !CLOAKED.lock().contains(&hwnd) {
+    if !owned(hwnd) {
         return true;
     }
     match set_cloak_through_the_shell(hwnd, CLOAK_OFF) {

@@ -15,8 +15,10 @@ param(
     # Sign the setup program and its uninstaller with scripts/sign-windows.ps1 (the
     # certificate comes from its environment variables). The payload executables must
     # already be signed with the same certificate: the release workflow signs them before
-    # packaging, so the ZIP and the installer carry the same signed bytes.
-    [switch]$Sign
+    # packaging. Only the installer's daemon can request UI access.
+    [switch]$Sign,
+    [switch]$RequireTrusted,
+    [switch]$UiAccess
 )
 
 Set-StrictMode -Version Latest
@@ -28,6 +30,9 @@ if ($Version -cnotmatch '\A\d{1,5}\.\d{1,5}\.\d{1,5}(?:\.\d{1,5})?\z') { throw '
 if (@($Version.Split('.') | Where-Object { [int]$_ -gt 65535 }).Count) { throw 'Version components must be <= 65535.' }
 if ($BuildCommit -cnotmatch '\A[0-9a-fA-F]{7,40}\z') { throw 'BuildCommit must be the source Git commit hash.' }
 $fixture = -not [string]::IsNullOrEmpty($FixtureRoot)
+if ($UiAccess -and (-not $Sign -or $fixture)) { throw 'UI access requires a signed, non-fixture installer.' }
+if ($RequireTrusted -and -not $Sign) { throw '-RequireTrusted requires -Sign.' }
+$verifyTrust = $UiAccess -or $RequireTrusted
 if ($fixture) {
     $FixtureRoot = (Get-Item -LiteralPath $FixtureRoot).FullName
     if ($FixtureId -cnotmatch '\A[0-9a-f]{32}\z' -or
@@ -79,12 +84,16 @@ foreach ($name in @('winiri.exe', 'winiri-ctl.exe', 'winiri-settings.exe', 'wini
 foreach ($name in @($files.Keys)) { $files[$name] = Require-File $files[$name] }
 $signer = 'unsigned local build'
 $signScript = Join-Path $repo 'scripts\sign-windows.ps1'
+if (-not $fixture) {
+    & (Join-Path $PSScriptRoot 'ci\assert-daemon-manifest.ps1') $files['winiri.exe'] -UiAccess:$UiAccess
+}
 if ($Sign) {
     $configured = & $signScript -Signer
     if (-not $configured) { throw '-Sign needs a signing certificate (see scripts/sign-windows.ps1).' }
     $thumbprint = ([regex]::Match($configured, '\(([0-9A-F]{40})\)$')).Groups[1].Value
     foreach ($name in @('winiri.exe', 'winiri-ctl.exe', 'winiri-settings.exe', 'winiri-shell.exe')) {
         $signature = Get-AuthenticodeSignature -LiteralPath $files[$name]
+        if ($verifyTrust -and $signature.Status -ne 'Valid') { throw "The signature on $name is not trusted." }
         if ($null -eq $signature.SignerCertificate -or $signature.SignerCertificate.Thumbprint -ne $thumbprint) {
             throw "$name is not signed by the signing certificate; sign the payload before packaging."
         }
@@ -114,6 +123,7 @@ try {
         $ini += "$name=$hash"
     }
     $manifest = [ordered]@{ schema = 1; product = 'Winiri'; version = $Version; build_commit = $BuildCommit; target = $Target; fixture = $fixture; files = $inventory; source = 'https://github.com/SINGH-RAJVEER/winiri'; signing = $signer }
+    $manifest.ui_access = $UiAccess.IsPresent
     $utf8 = [Text.UTF8Encoding]::new($false)
     [IO.File]::WriteAllText((Join-Path $stage 'package.ini'), (($ini -join "`r`n") + "`r`n"), $utf8)
     [IO.File]::WriteAllText((Join-Path $stage 'package.json'), (($manifest | ConvertTo-Json -Depth 6) + "`n"), $utf8)
@@ -125,23 +135,29 @@ try {
         # Inno Setup runs this for the setup program and the uninstaller; $q is a quote and
         # $f the quoted file name. The certificate stays in this process's environment.
         $powershell = (Get-Process -Id $PID).Path
-        $defines += @('/DSigned=1', ('/Swiniri=$q' + $powershell + '$q -NoProfile -ExecutionPolicy Bypass -File $q' + $signScript + '$q $f'))
+        $trust = if ($verifyTrust) { ' -RequireTrusted' } else { '' }
+        if ($UiAccess) { $defines += '/DUiAccess=1' }
+        $defines += @('/DSigned=1', ('/Swiniri=$q' + $powershell + '$q -NoProfile -ExecutionPolicy Bypass -File $q' + $signScript + '$q' + $trust + ' $f'))
     }
     $compilerArgs = @($defines + (Join-Path $repo 'packaging\winiri.iss') | ForEach-Object { '"' + $_ + '"' })
     $stdout = Join-Path $stage 'compiler.stdout'
     $stderr = Join-Path $stage 'compiler.stderr'
     $process = Start-Process -FilePath $Compiler -ArgumentList $compilerArgs -WindowStyle Hidden -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
     $ownedHandle = $process.Handle
-    if (-not $process.WaitForExit(45000)) { Stop-Process -Id $process.Id -Force; throw 'Owned compiler process timed out.' }
+    # Two timestamped signatures may each retry a slow timestamp server.
+    $timeout = if ($Sign) { 300000 } else { 45000 }
+    if (-not $process.WaitForExit($timeout)) { Stop-Process -Id $process.Id -Force; throw 'Owned compiler process timed out.' }
     $compilerLog = [IO.File]::ReadAllText($stdout) + [IO.File]::ReadAllText($stderr)
     Write-Verbose $compilerLog
     if ($process.ExitCode -ne 0) { throw ("Inno Setup compilation failed:`n" + $compilerLog) }
     $setup = Join-Path $Out ($base + '.exe')
-    Move-Item -LiteralPath (Join-Path $stage ($base + '.exe')) -Destination $setup -Force
+    $stagedSetup = Join-Path $stage ($base + '.exe')
     if ($Sign) {
-        $signature = Get-AuthenticodeSignature -LiteralPath $setup
+        $signature = Get-AuthenticodeSignature -LiteralPath $stagedSetup
+        if ($verifyTrust -and $signature.Status -ne 'Valid') { throw 'The installer signature is not trusted.' }
         if ($null -eq $signature.SignerCertificate -or $signature.SignerCertificate.Thumbprint -ne $thumbprint) { throw 'The setup program was not signed.' }
     }
+    Move-Item -LiteralPath $stagedSetup -Destination $setup -Force
     $manifestPath = Join-Path $Out ($base + '.manifest.json')
     Copy-Item -LiteralPath (Join-Path $stage 'package.json') -Destination $manifestPath -Force
     [IO.File]::WriteAllText(($setup + '.sha256'), ((Hash $setup) + '  ' + [IO.Path]::GetFileName($setup) + "`n"), $utf8)

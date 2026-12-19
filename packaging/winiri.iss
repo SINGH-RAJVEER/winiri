@@ -47,6 +47,9 @@ DefaultDirName={#FixtureRoot}\Programs\Winiri
 #else
 DefaultDirName={autopf}\Winiri
 #endif
+#ifdef UiAccess
+DisableDirPage=yes
+#endif
 DefaultGroupName={#MenuGroup}
 DisableProgramGroupPage=yes
 DisableWelcomePage=no
@@ -449,6 +452,11 @@ begin
   Result := '';
   if Prepared then Exit;
   try
+#ifdef UiAccess
+    { Check /DIR and the previous installation too, even during silent upgrades. }
+    if not SamePath(ExpandConstant('{app}'), ExpandConstant('{autopf}\Winiri')) then
+      RaiseException('This UI access build requires the default Program Files\Winiri directory. Uninstall any copy at a custom location first.');
+#endif
     Receipt := ExpandConstant('{app}\.setup\installed.ini');
     if RegQueryStringValue(HKLM, UninstallKey, 'InstallLocation', RegisteredDir) then
       if (RegisteredDir <> '') and not SamePath(RegisteredDir, ExpandConstant('{app}')) then

@@ -26,8 +26,7 @@ impl NativeBounds {
 }
 
 /// Whether a window opens floating: an explicit `open-floating` rule decides, then a
-/// `floating` rule, then what kind of window it is (see [`OpenRole::floats`]) given whether
-/// its effective height is fixed.
+/// `floating` rule, then fixed dimensions and the window's role.
 pub(super) fn open_floating(
     limits: RuleLimits,
     explicit: Option<bool>,
@@ -35,7 +34,8 @@ pub(super) fn open_floating(
     role: crate::window::OpenRole,
 ) -> bool {
     let fixed_height = limits.min_height > 0 && limits.min_height == limits.max_height;
-    explicit.unwrap_or(rule_float || role.floats(fixed_height))
+    let fixed_width = limits.min_width > 0 && limits.min_width == limits.max_width;
+    explicit.unwrap_or(rule_float || (fixed_width && fixed_height) || role.floats(fixed_height))
 }
 
 /// Fit ordinary floating placement without overriding a minimum larger than the

@@ -115,23 +115,59 @@ already are; Winiri Settings starts the daemon through `ShellExecuteExW`
 elevated on administrator accounts and is handled like any other window Winiri can't
 move: after three refused moves it floats and is left alone.
 
-## Verification boundary
+## Test a local build
 
-The tests in `src/hooks/startup.rs` exercise only pure command-string construction
-for spaced, unspaced, Unicode and UNC executable paths. They do not open or write
-registry keys, create tasks, launch processes or test elevation. All four formatting tests
-passed in the final Lane D release suite (918 unit tests total), with `RUSTFLAGS=-D warnings`
-for the required release check/test/build commands. Logon behaviour, a real Run-key write and
-elevated-window interaction are not live-verified.
+Use an isolated development account on a test PC. The install step trusts a
+self-signed code-signing certificate **machine-wide**. Anyone who can sign with
+its private key can make this PC trust their binaries. Remove the certificate
+after testing. Never distribute these binaries or use this certificate for releases.
 
-Before implementing elevation, use an isolated interactive test account to verify
-medium/high-integrity move, resize, focus, close and input behaviour; child token
-inheritance; IPC authorization; logon/logout and duplicate-instance handling; and
-clean removal. Cover standard and administrator accounts and x64/ARM64. Treat
-secure-desktop isolation as a boundary to preserve, not a feature to bypass.
+Build both workspaces from the repository root in PowerShell 7.
 
-See [the parity plan](parity/README.md),
-[the Windows hazards in Appendix C](parity/niri-gaps-config-input-ipc.md#appendix-c-windows-only-hazards-with-no-niri-counterpart),
-and the remaining Phase 3 work in the Phase 1 and
-Phase 2A reports. The historical unquoted-Run observation
-is addressed by this formatting fix; elevated-window support is still outstanding.
+```powershell
+$env:WINIRI_UIACCESS = '1'
+try {
+    cargo build --locked --release --bins
+    if ($LASTEXITCODE) { throw 'Daemon build failed' }
+} finally { Remove-Item Env:\WINIRI_UIACCESS }
+cargo build --locked --release --manifest-path shell/Cargo.toml -p winiri-shell
+```
+
+After both builds succeed, run `./scripts/dev-uiaccess.ps1 -Install` in an
+administrator PowerShell. The script signs copies of all four executables and
+puts them in a separate Program Files directory. Use `-Bin` and `-ShellBin`
+for custom build directories. Quit any existing Winiri instance before starting
+the test daemon. Run the following from a **normal** PowerShell.
+
+```powershell
+$dev = Join-Path $env:ProgramFiles 'Winiri uiAccess dev'
+Start-Process "$dev\winiri.exe"
+./scripts/dev-uiaccess.ps1 -Check
+```
+
+The check verifies signatures, the daemon path returned over IPC and the
+running daemon's UIAccess token flag. A previous startup log cannot satisfy it.
+Check these behaviors separately on the test desktop.
+
+1. Open Task Manager and an administrator terminal. Verify tiling, focus,
+   resizing, horizontal movement and hiding and restoring on workspace changes.
+2. With the elevated terminal focused, press the configured focus and width
+   shortcuts. Verify the focused window and column width change.
+3. Open the dev copy of Settings and confirm it identifies the running manager.
+   Enable the shell in the test config and switch workspaces. Check that the
+   bar follows the active workspace and that the dev CLI can query the daemon.
+4. In the isolated account, enable startup in Settings and verify the Run entry
+   points to the dev executable. Sign out and back in. Check for a prompt and
+   repeat `-Check`. Disable startup again before removing the test build.
+
+Quit the dev daemon and its clients. Run `./scripts/dev-uiaccess.ps1 -Remove`
+as administrator using the same account. This removes the test directory and
+the dev certificate from both machine trust stores and the user's personal store.
+
+## Release builds
+
+After the live checks pass, configure the release signing secrets described in
+the release workflow and set the repository variable `WINIRI_UIACCESS` to `1`.
+The workflow requires a trusted signature for that installer and builds the
+portable ZIP with an ordinary daemon. Leaving the variable unset keeps UIAccess
+off. The UAC secure desktop and lock screen remain outside Winiri's control.

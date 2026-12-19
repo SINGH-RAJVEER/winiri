@@ -5,6 +5,18 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.3.7] — 2026-12-20
+
+- The shell now shows a notification bell and tray beside the clock.
+- Fixed-size windows such as login dialogs and updaters now open floating at
+  their own size, even when new columns default to full width. An explicit
+  window rule can still tile them.
+- Overview retries previews when Windows temporarily fails to provide a
+  thumbnail, even after scrolling stops.
+- Restored windows rejoin the layout and overview even if Windows misses a
+  restore notification. Winiri also retries failed requests to show windows
+  it hid during workspace switches.
+
 ## [0.3.6] — 2026-12-19
 
 - A config created before Win+L was freed keeps the old `// Windows reserves Win+L ...` comment

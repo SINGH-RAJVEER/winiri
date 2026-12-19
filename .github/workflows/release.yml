@@ -96,6 +96,8 @@ jobs:
       RELEASE_SHA: ${{ needs.resolve.outputs.sha }}
       RELEASE_TAG_SHA: ${{ needs.resolve.outputs.tag_sha }}
       RELEASE_TARGET: ${{ matrix.target }}
+      INSTALLER_UIACCESS: ${{ vars.WINIRI_UIACCESS || '0' }}
+      WINIRI_UIACCESS: '0'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -184,6 +186,20 @@ jobs:
       - name: Build winiri-shell (warnings denied)
         run: cargo build --release -j 2 --locked --manifest-path shell/Cargo.toml -p winiri-shell
 
+      - name: Prepare separate installer daemon when UI access is enabled
+        run: |
+          if ($env:INSTALLER_UIACCESS -notin @('0', '1')) { throw 'Set WINIRI_UIACCESS to 0 or 1.' }
+          ./scripts/ci/assert-daemon-manifest.ps1 target/release/winiri.exe
+          if ($env:INSTALLER_UIACCESS -eq '1') {
+              # Preserve the ordinary daemon before Cargo relinks the installer variant.
+              New-Item -ItemType Directory -Path .scratch/portable -Force | Out-Null
+              Copy-Item target/release/winiri.exe .scratch/portable/winiri.exe
+              $env:WINIRI_UIACCESS = '1'
+              cargo build --release --bin winiri -j 2 --locked
+              if ($LASTEXITCODE -ne 0) { throw 'UI access daemon build failed' }
+              ./scripts/ci/assert-daemon-manifest.ps1 target/release/winiri.exe -UiAccess
+          }
+
       # Code signing (#3). The certificate is a PFX in repository secrets; without it the
       # release is built unsigned, as before, with a warning on the run.
       - name: Sign release binaries
@@ -193,11 +209,15 @@ jobs:
           WINIRI_SIGNING_PFX_PASSWORD: ${{ secrets.WINIRI_SIGNING_PFX_PASSWORD }}
         run: |
           if (-not $env:WINIRI_SIGNING_PFX_BASE64) {
+              if ($env:INSTALLER_UIACCESS -eq '1') { throw 'UI access requires a trusted release signing certificate.' }
               '::warning title=Unsigned release::No signing certificate is configured (secret WINIRI_SIGNING_PFX_BASE64); this release is unsigned.'
               'signed=false' >> $env:GITHUB_OUTPUT
               return
           }
           ./scripts/sign-windows.ps1 -RequireTrusted target/release/winiri.exe target/release/winiri-ctl.exe target/release/winiri-settings.exe shell/target/release/winiri-shell.exe
+          if ($env:INSTALLER_UIACCESS -eq '1') {
+              ./scripts/sign-windows.ps1 -RequireTrusted .scratch/portable/winiri.exe
+          }
           'signed=true' >> $env:GITHUB_OUTPUT
 
       - name: Package native release
@@ -206,11 +226,18 @@ jobs:
           WINIRI_SIGNING_PFX_BASE64: ${{ secrets.WINIRI_SIGNING_PFX_BASE64 }}
           WINIRI_SIGNING_PFX_PASSWORD: ${{ secrets.WINIRI_SIGNING_PFX_PASSWORD }}
         run: |
-          ./scripts/ci/package-release.ps1 -Bin target/release -ShellBin shell/target/release -Out .scratch/release -Tag $env:RELEASE_TAG -Target $env:RELEASE_TARGET
+          $uiAccess = $env:INSTALLER_UIACCESS -eq '1'
+          $portable = 'target/release'
+          if ($uiAccess) {
+              $portable = '.scratch/portable'
+              Copy-Item target/release/winiri-ctl.exe,target/release/winiri-settings.exe -Destination $portable
+          }
+          ./scripts/ci/package-release.ps1 -Bin $portable -ShellBin shell/target/release -Out .scratch/release -Tag $env:RELEASE_TAG -Target $env:RELEASE_TARGET
           $metadata = cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json
           if ($LASTEXITCODE -ne 0) { throw 'Unable to read product version' }
           $version = ($metadata.packages | Where-Object name -ceq 'winiri').version
-          ./scripts/package-windows.ps1 -Bin target/release -ShellBin shell/target/release -Out .scratch/release -Version $version -Target $env:RELEASE_TARGET -BuildCommit $env:RELEASE_SHA -Compiler $env:WINIRI_ISCC -Sign:($env:WINIRI_SIGNED -eq 'true')
+          $signed = $env:WINIRI_SIGNED -eq 'true'
+          ./scripts/package-windows.ps1 -Bin target/release -ShellBin shell/target/release -Out .scratch/release -Version $version -Target $env:RELEASE_TARGET -BuildCommit $env:RELEASE_SHA -Compiler $env:WINIRI_ISCC -Sign:$signed -RequireTrusted:$signed -UiAccess:$uiAccess
 
       - name: Upload release package
         uses: actions/upload-artifact@v4

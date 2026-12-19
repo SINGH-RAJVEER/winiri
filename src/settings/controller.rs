@@ -17,6 +17,9 @@ pub struct RuntimeIdentity {
     pub config_revision: u64,
     #[serde(default)]
     pub update_available: bool,
+    /// True only when Windows granted UIAccess to this running daemon.
+    #[serde(default)]
+    pub ui_access: bool,
 }
 
 pub fn normalized_path(path: &Path) -> String {
@@ -958,6 +961,7 @@ mod tests {
             config_error: None,
             config_revision: 0,
             update_available: false,
+            ui_access: false,
         };
         assert!(verify_identity(
             &id,

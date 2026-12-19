@@ -524,6 +524,8 @@ pub struct SkipFacts {
     /// `WS_CAPTION`: the window has a title bar of its own (an application
     /// window).  Splash screens and launcher popups have none.
     pub captioned: bool,
+    /// A captioned window or popup with neither a resize frame nor a maximize button.
+    pub fixed_style: bool,
     /// `WS_CHILD`, or a parent other than the desktop: never a real top-level
     /// window.  Hosted UI (the XAML island inside every Windows Terminal
     /// window, WebView hosts, ...) shows up here and must never be tiled:
@@ -679,9 +681,10 @@ fn contains_ignore_ascii_case(haystack: &str, needle: &str) -> bool {
 /// and whichever event made winiri see it; there are no per-application cases.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OpenRole {
-    /// An application window: it tiles, whatever size limits it reports (the
-    /// tile keeps a fixed height the window asks for).
+    /// An application window with normal sizing controls.
     App,
+    /// A launcher or utility that exposes neither resize nor maximize controls.
+    FixedStyle,
     /// A dialog of a window the user sees (owned without `WS_EX_APPWINDOW` by a
     /// window winiri manages, or the dialog class): it floats over its owner,
     /// like niri's transient windows.
@@ -697,7 +700,7 @@ impl OpenRole {
     pub fn floats(self, fixed_height: bool) -> bool {
         match self {
             OpenRole::App => false,
-            OpenRole::Transient => true,
+            OpenRole::Transient | OpenRole::FixedStyle => true,
             OpenRole::Popup => fixed_height,
         }
     }
@@ -711,6 +714,8 @@ impl OpenRole {
 pub fn open_role(facts: &SkipFacts, owner_managed: bool) -> OpenRole {
     if (facts.owned_popup && owner_managed) || facts.class_name.eq_ignore_ascii_case("#32770") {
         OpenRole::Transient
+    } else if facts.fixed_style {
+        OpenRole::FixedStyle
     } else if !facts.captioned {
         OpenRole::Popup
     } else {
@@ -774,6 +779,16 @@ fn is_own_console_window(hwnd: HWND) -> bool {
         .unwrap_or(false)
 }
 
+// Some launchers answer WM_GETMINMAXINFO with system defaults even though
+// they have no resizing UI. A failed style lookup (zero) is inconclusive.
+fn fixed_window_style(style: u32) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        WS_CAPTION, WS_MAXIMIZEBOX, WS_POPUP, WS_THICKFRAME,
+    };
+    (style & WS_CAPTION.0 == WS_CAPTION.0 || style & WS_POPUP.0 != 0)
+        && style & (WS_THICKFRAME.0 | WS_MAXIMIZEBOX.0) == 0
+}
+
 /// Collect the Win32 facts about `hwnd` that [`classify_skip`] judges.
 pub fn gather_skip_facts(hwnd: HWND) -> SkipFacts {
     use windows::Win32::System::Threading::GetCurrentProcessId;
@@ -809,6 +824,7 @@ pub fn gather_skip_facts(hwnd: HWND) -> SkipFacts {
         cloaked: is_dwm_cloaked(hwnd),
         owned_popup,
         captioned: style & WS_CAPTION.0 == WS_CAPTION.0,
+        fixed_style: fixed_window_style(style),
         child,
         own_process,
         own_console: is_own_console_window(hwnd),
@@ -1232,6 +1248,25 @@ mod tests {
         assert!(app_owns_visibility("operationstatuswindow"));
         assert!(!app_owns_visibility("OperationStatusWindowX"));
         assert!(!app_owns_visibility("Notepad"));
+    }
+
+    #[test]
+    fn fixed_window_styles_distinguish_launchers_from_resizable_apps() {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            WS_CAPTION, WS_MAXIMIZEBOX, WS_POPUP, WS_THICKFRAME,
+        };
+        assert!(!fixed_window_style(0));
+        for style in [WS_CAPTION.0, WS_POPUP.0] {
+            assert!(fixed_window_style(style));
+            assert!(!fixed_window_style(style | WS_THICKFRAME.0));
+            assert!(!fixed_window_style(style | WS_MAXIMIZEBOX.0));
+            let mut facts = normal_window();
+            facts.fixed_style = fixed_window_style(style);
+            facts.captioned = style == WS_CAPTION.0;
+            assert_eq!(open_role(&facts, false), OpenRole::FixedStyle);
+            facts.owned_popup = true;
+            assert_eq!(open_role(&facts, true), OpenRole::Transient);
+        }
     }
 
     #[test]

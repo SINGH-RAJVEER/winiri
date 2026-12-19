@@ -348,10 +348,23 @@ started (Start menu, taskbar, a shortcut, another program, `spawn`) or how winir
    after the focused one, like niri. Where the application drew the window first is ignored. That
    position comes from how it was launched or where the app last saved it, and can be on another
    monitor or off screen. Windows that are already open when winiri starts stay on their own monitor.
-4. An application window tiles even when it has a fixed size (Explorer's copy progress window,
-   Character Map, many installers); its tile keeps the height it asks for. A window without a title
-   bar (a splash screen) floats only when its height can't change. Unlike niri, a fixed height
-   alone doesn't make a window float. Use `open-floating true` to float one anyway.
+4. Windows that report both a fixed width and a fixed height open floating. Winiri also floats
+   captioned windows and popups with neither a resize frame nor a maximize button, except when
+   they cover the monitor. A fixed height alone makes a borderless window float.
+
+If a login window or updater still stretches, use `winiri-ctl windows` to check its app ID and
+title. Match both so the main app can still tile at full width. Adjust the titles to match
+what the app shows on your machine, then reopen the window.
+
+```kdl
+window-rule {
+    match app-id="(?i)^(steam|steamwebhelper)$" title="(?i)sign in|login"
+    match app-id="(?i)^(discord|update)$" title="(?i)discord.*updat|updat.*discord"
+    open-floating true
+}
+```
+
+Use `open-floating false` in a matching rule to keep a window tiled instead.
 
 ### `window-rule {}`
 

@@ -670,12 +670,22 @@ impl TilingEngine {
         window: &WindowInfo,
         rules: &ResolvedWindowRules,
         at_startup: bool,
+        role: crate::window::OpenRole,
     ) -> Rect {
         let Some(work) = self.monitors.get(&output).map(|m| m.work_area) else {
             return window.bounds;
         };
         let mut rect = if at_startup {
             Self::fit_rect_into(window.bounds, work)
+        } else if role == crate::window::OpenRole::FixedStyle {
+            // The normal floating size floor would enlarge a small updater.
+            let size = window.bounds.size;
+            Rect::new(
+                work.loc.x + (work.size.w as i32 - size.w as i32) / 2,
+                work.loc.y + (work.size.h as i32 - size.h as i32) / 2,
+                size.w,
+                size.h,
+            )
         } else {
             self.initial_float_rect(window_id, output)
         };
