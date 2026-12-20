@@ -2,11 +2,39 @@
 
 ## Scope and current behaviour
 
-Winiri never runs with an administrative token and never asks for one. The chosen
-way to manage the windows of programs run as administrator is a signed `uiAccess`
-build (see [The uiAccess build](#the-uiaccess-build) below and the tracking issue
-[#5](https://github.com/SINGH-RAJVEER/winiri/issues/5)). Builds are normal-integrity
-(normally medium) desktop processes unless they are built with `WINIRI_UIACCESS=1`.
+Winiri runs with your normal permissions. By default, it starts without a UAC
+prompt. If you want to tile windows you opened as administrator, you can give a
+separate helper permission to manage them. Each Windows user chooses independently.
+
+### Manage administrator windows
+
+1. Install Winiri in the default `Program Files\Winiri` folder. The portable ZIP
+   omits the helper.
+2. Open **Winiri Settings > Layout > Window management**, turn on **Manage
+   administrator windows** and save. You can also put `manage-admin-windows true`
+   at the top level of your config.
+3. Restart Winiri and approve the Windows prompt for `winiri-elevated.exe`
+   with the same account. Check **Settings > Diagnostics > Admin windows** for
+   **Helper active**.
+
+Windows asks for consent each time Winiri starts, including at sign-in. If you
+decline, Winiri continues with normal permissions. Restart to try again. Saving
+the setting as off stops the helper on the next successful config reload. The
+helper also exits if the manager disconnects. It tries to put the windows it
+moved back on screen and show the ones it hid.
+
+The helper can move, resize, hide, show and focus elevated windows in your
+session that belong to your account. It cannot close apps, forward keystrokes,
+launch programs or control the UAC desktop. Shortcuts can still be limited when
+an elevated window has focus. Giving another account's credentials at the
+prompt won't work. The manager and the programs it starts keep your normal
+permissions. No certificate installation is needed.
+
+Winiri skips the helper with `--no-autostart` or when the manager already has
+UIAccess or administrator rights. See [The uiAccess build](#the-uiaccess-build)
+and [issue #5](https://github.com/SINGH-RAJVEER/winiri/issues/5) for the signed build.
+
+### Logon startup
 
 `winiri.exe --register-autostart` writes the `winiri` value under
 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`. It is a `REG_SZ` command
@@ -39,6 +67,7 @@ window management; autostart quoting does not close that parity gap.
 | Option | Launch and prerequisites | Benefit | Cost / limitation |
 | --- | --- | --- | --- |
 | Document normal integrity (current default) | Ordinary launch or the per-user Run value; no admin setup | Portable, least privilege, no signing/install requirement | Higher-integrity windows remain a documented limitation |
+| Optional helper | Default installation and UAC consent at each start | Tiles administrator windows while the manager runs with normal permissions | Same account and session only. No keyboard forwarding or close action. |
 | Scheduled task with highest privileges | Explicitly provision a task **at logon for the same user**, **run only when that user is logged on** (interactive token), with **Run with highest privileges** | An administrator's elevated token can manage ordinary elevated windows on that interactive desktop | Requires authorized admin setup; gives the entire manager administrative authority, not just UI access |
 | Signed `uiAccess` release in a trusted installation | Authenticode signature trusted by Windows, a manifest with `asInvoker` and `uiAccess="true"`, and a protected install location such as Program Files under the normal UIAccess policy | Allows policy-permitted cross-integrity UI interaction without requesting general administrator rights | Needs signing, a trusted installer/update chain and secure ACLs; not suitable for an unsigned portable or development build; not unrestricted access |
 
@@ -81,10 +110,9 @@ manifest alone.
 
 ## The uiAccess build
 
-Decision: signed `uiAccess`, not an elevated manager. Winiri keeps the user's
-normal token, so the programs it starts are not elevated and the IPC pipe and its
-clients (`winiri-ctl`, `winiri-shell`, Winiri Settings) are unchanged, and no UAC
-prompt appears when it starts.
+A signed `uiAccess` build can manage administrator windows directly. It skips
+the helper and its UAC prompt. Programs Winiri starts keep the user's normal
+permissions.
 
 **Building it.** `build.rs` embeds `resources/winiri.manifest` in every binary.
 With `WINIRI_UIACCESS=1` (or `true`) in the build environment, `winiri.exe` alone
@@ -108,12 +136,11 @@ already are; Winiri Settings starts the daemon through `ShellExecuteExW`
 
 **Checking it.** At startup the log says which applies:
 `UI access: on - windows of programs run as administrator are managed`,
-`running as administrator - ...`, or `UI access: off - ... can't be moved or focused`
+`running as administrator - ...`, or `UI access: off - administrator windows require the optional helper ...`
 (`backend::privilege::AdminWindowAccess`).
 
-**Task Manager** is no longer on the never-manage list. Without UI access it runs
-elevated on administrator accounts and is handled like any other window Winiri can't
-move: after three refused moves it floats and is left alone.
+**Task Manager** runs elevated on administrator accounts. Without the helper or
+UIAccess, Winiri leaves it floating after three refused moves.
 
 ## Test a local build
 

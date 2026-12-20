@@ -72,6 +72,7 @@ $Compiler = Require-File $Compiler
 $files = [ordered]@{
     'winiri.exe' = (Join-Path $Bin 'winiri.exe')
     'winiri-ctl.exe' = (Join-Path $Bin 'winiri-ctl.exe')
+    'winiri-elevated.exe' = (Join-Path $Bin 'winiri-elevated.exe')
     'winiri-settings.exe' = (Join-Path $Bin 'winiri-settings.exe')
     'winiri-shell.exe' = (Join-Path $ShellBin 'winiri-shell.exe')
     'README.md' = (Join-Path $repo 'README.md')
@@ -80,7 +81,7 @@ $files = [ordered]@{
     'examples\default_config.kdl' = (Join-Path $repo 'resources\default_config.kdl')
     'WINDOWS-SETUP.md' = (Join-Path $repo 'docs\WINDOWS-SETUP.md')
 }
-foreach ($name in @('winiri.exe', 'winiri-ctl.exe', 'winiri-settings.exe', 'winiri-shell.exe')) { Assert-PeMachine $files[$name] $machines[$Target] }
+foreach ($name in @('winiri.exe', 'winiri-ctl.exe', 'winiri-settings.exe', 'winiri-elevated.exe', 'winiri-shell.exe')) { Assert-PeMachine $files[$name] $machines[$Target] }
 foreach ($name in @($files.Keys)) { $files[$name] = Require-File $files[$name] }
 $signer = 'unsigned local build'
 $signScript = Join-Path $repo 'scripts\sign-windows.ps1'
@@ -91,7 +92,7 @@ if ($Sign) {
     $configured = & $signScript -Signer
     if (-not $configured) { throw '-Sign needs a signing certificate (see scripts/sign-windows.ps1).' }
     $thumbprint = ([regex]::Match($configured, '\(([0-9A-F]{40})\)$')).Groups[1].Value
-    foreach ($name in @('winiri.exe', 'winiri-ctl.exe', 'winiri-settings.exe', 'winiri-shell.exe')) {
+    foreach ($name in @('winiri.exe', 'winiri-ctl.exe', 'winiri-settings.exe', 'winiri-elevated.exe', 'winiri-shell.exe')) {
         $signature = Get-AuthenticodeSignature -LiteralPath $files[$name]
         if ($verifyTrust -and $signature.Status -ne 'Valid') { throw "The signature on $name is not trusted." }
         if ($null -eq $signature.SignerCertificate -or $signature.SignerCertificate.Thumbprint -ne $thumbprint) {

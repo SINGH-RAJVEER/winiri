@@ -41,9 +41,10 @@ fn embed_manifests() {
     } else {
         plain.clone()
     };
-    let manifests: [(&str, &Path); 3] = [
+    let manifests: [(&str, &Path); 4] = [
         ("winiri", &daemon),
         ("winiri-ctl", &plain),
+        ("winiri-elevated", &plain),
         ("winiri-settings", &plain),
     ];
     // A binary left out of the list would get no manifest (no DPI awareness, no

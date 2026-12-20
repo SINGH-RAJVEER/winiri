@@ -214,7 +214,7 @@ jobs:
               'signed=false' >> $env:GITHUB_OUTPUT
               return
           }
-          ./scripts/sign-windows.ps1 -RequireTrusted target/release/winiri.exe target/release/winiri-ctl.exe target/release/winiri-settings.exe shell/target/release/winiri-shell.exe
+          ./scripts/sign-windows.ps1 -RequireTrusted target/release/winiri.exe target/release/winiri-ctl.exe target/release/winiri-settings.exe target/release/winiri-elevated.exe shell/target/release/winiri-shell.exe
           if ($env:INSTALLER_UIACCESS -eq '1') {
               ./scripts/sign-windows.ps1 -RequireTrusted .scratch/portable/winiri.exe
           }

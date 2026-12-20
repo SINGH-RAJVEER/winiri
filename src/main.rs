@@ -437,6 +437,18 @@ async fn run(args: Args) -> Result<()> {
     winiri::window::block_out::install(&config.layer_rules, &config.window_rules);
     winiri::update::configure(&config.updates);
 
+    if config.manage_admin_windows && !args.no_autostart {
+        if let Err(error) = winiri::backend::admin::start() {
+            warn!("Administrator window management unavailable: {error:#}");
+            pending_balloon = Some((
+                "Winiri: administrator windows".into(),
+                "Helper unavailable. Winiri will continue normally. See Settings > Diagnostics."
+                    .into(),
+                0,
+            ));
+        }
+    }
+
     // Start config file watcher for live-reload support. The watcher publishes the result of
     // each reload (the new `Config`, or what is wrong with the file) on the broadcast channel
     // returned by `subscribe()`; the main loop pulls from that channel and acts on it.
@@ -1331,6 +1343,7 @@ async fn run(args: Args) -> Result<()> {
     // user doesn't lose their layout on quit.
     info!("Restoring windows...");
     engine.write().restore_all(&handle);
+    winiri::backend::admin::stop();
     // The show/move requests are posted to the windows' own threads; let them
     // be picked up before the process (and our hooks) go away.
     std::thread::sleep(Duration::from_millis(100));
@@ -1385,6 +1398,9 @@ impl<'a> ReloadCtx<'a> {
     }
 
     fn apply(&self, config: Config, warnings: usize) {
+        if !config.manage_admin_windows {
+            winiri::backend::admin::stop();
+        }
         configure_a11y_and_block_out(&config);
         let shell = config.shell.clone();
         apply_loaded_config(

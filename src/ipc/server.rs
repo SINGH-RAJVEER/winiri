@@ -947,6 +947,7 @@ impl IpcServer {
                     config_error: error,
                     config_revision: revision,
                     update_available: crate::update::available().is_some(),
+                    admin_helper: crate::backend::admin::status(),
                     ui_access: AdminWindowAccess::current() == AdminWindowAccess::UiAccess,
                 };
                 serde_json::json!({"success":true,"result":identity})

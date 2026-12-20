@@ -147,6 +147,7 @@ const CHEVRON_DOWN: &str = "\u{E70D}";
 const GROUPS: &[(usize, &str, &[&str])] = &[
     (0, "Updates", &["updates_check", "updates_install"]),
     (1, "Spacing", &["inner_gaps", "outer_gaps"]),
+    (1, "Window management", &["manage_admin_windows"]),
     (
         1,
         "Columns",
@@ -2515,6 +2516,19 @@ impl App {
             ),
             ("Config file", self.path.display().to_string()),
             ("Running manager", running),
+            (
+                "Admin windows",
+                self.snapshot.identity.as_ref().map_or_else(
+                    || "Manager unavailable".to_string(),
+                    |id| {
+                        if id.ui_access {
+                            "UIAccess active".to_string()
+                        } else {
+                            id.admin_helper.clone()
+                        }
+                    },
+                ),
+            ),
             ("Start with Windows", startup),
             ("Last backup", backup),
         ];
@@ -4957,6 +4971,16 @@ pub fn self_test(out: &Path) -> Result<()> {
         );
         // ...but never at the cost of unsaved changes; Revert then loads it.
         window.page(1);
+        let admin = index_of("manage_admin_windows").context("No administrator window switch")?;
+        for expected in ["true", "false"] {
+            let switch = window.state.borrow().controls[&admin];
+            SendMessageW(switch, BM_CLICK, WPARAM(0), LPARAM(0));
+            ensure!(
+                window.state.borrow().draft["manage_admin_windows"] == expected,
+                "Administrator window switch did not toggle to {expected}"
+            );
+        }
+        ensure!(!window.state.borrow().dirty(), "Admin toggle left a change");
         window.field("inner_gaps", "13")?;
         outside("Edited again.")?;
         SendMessageW(window.hwnd(), WM_ACTIVATEAPP, WPARAM(1), LPARAM(0));

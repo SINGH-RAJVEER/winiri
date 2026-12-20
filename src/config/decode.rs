@@ -326,6 +326,7 @@ const TOP_LEVEL: &[&str] = &[
     "spawn-at-startup",
     "spawn-sh-at-startup",
     "accessibility",
+    "manage-admin-windows",
     "shell",
     "updates",
     "include",
@@ -1167,6 +1168,11 @@ impl Decoder {
                 }
                 "overview" => self.decode_overview(node, &mut cfg.overview),
                 "shell" => self.decode_shell(node, &mut cfg.shell),
+                "manage-admin-windows" => {
+                    if let Some(value) = self.flag(node) {
+                        cfg.manage_admin_windows = value;
+                    }
+                }
                 "accessibility" => self.decode_accessibility(node, cfg),
                 "updates" => self.decode_updates(node, cfg),
                 "debug" => self.decode_debug(node, cfg),

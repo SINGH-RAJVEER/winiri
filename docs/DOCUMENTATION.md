@@ -573,6 +573,15 @@ restarting it until the next config reload. To stop the shell, Winiri sends it C
 can remove its bars and show the taskbar again. If it is still running 3 s later, Winiri
 terminates it. `--no-autostart` keeps the shell from starting.
 
+### `manage-admin-windows`
+
+Set `manage-admin-windows true` at the top level to tile applications you run as
+administrator. The default is `false`. Save and restart Winiri to enable it.
+Windows asks for approval at each start for a separate helper in the default
+Program Files installation. Turning the option off stops the helper on reload.
+See [Manage administrator windows](ELEVATION.md#manage-administrator-windows)
+for account requirements and limitations.
+
 ### `updates {}`
 
 ```kdl

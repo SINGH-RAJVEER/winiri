@@ -19,7 +19,7 @@ pub enum AdminWindowAccess {
     UiAccess,
     /// Winiri itself runs as administrator.
     Elevated,
-    /// Neither: administrator windows can't be moved or focused by winiri.
+    /// This process needs the optional helper to manage administrator windows.
     None,
 }
 
@@ -48,8 +48,7 @@ impl AdminWindowAccess {
                 "running as administrator - windows of programs run as administrator are managed"
             }
             AdminWindowAccess::None => {
-                "UI access: off - windows of programs run as administrator can't be moved or \
-                 focused (see docs/ELEVATION.md)"
+                "UI access: off - administrator windows require the optional helper (see docs/ELEVATION.md)"
             }
         }
     }

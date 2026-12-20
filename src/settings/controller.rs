@@ -20,6 +20,8 @@ pub struct RuntimeIdentity {
     /// True only when Windows granted UIAccess to this running daemon.
     #[serde(default)]
     pub ui_access: bool,
+    #[serde(default)]
+    pub admin_helper: String,
 }
 
 pub fn normalized_path(path: &Path) -> String {
@@ -337,7 +339,7 @@ fn verify_startup_entry_with_default(
 }
 
 pub async fn start(config: &Path) -> Result<String> {
-    validate_start_config(config)?;
+    let selected = validate_start_config(config)?;
     let pipe = crate::ipc::pipe_path();
     let version = crate::version_string();
     let observed = inspect_status_at(&pipe, config, &version, None, REQUEST_TIMEOUT).await;
@@ -357,12 +359,17 @@ pub async fn start(config: &Path) -> Result<String> {
         pid != 0,
         "Winiri could not be started: Windows gave no process for it."
     );
-    wait_started_at(&pipe, config, pid, &version, LIFECYCLE_TIMEOUT).await
+    // The manager waits for the user's UAC decision before starting IPC.
+    let timeout = if selected.config.manage_admin_windows {
+        Duration::from_secs(90)
+    } else {
+        LIFECYCLE_TIMEOUT
+    };
+    wait_started_at(&pipe, config, pid, &version, timeout).await
 }
 
-fn validate_start_config(config: &Path) -> Result<()> {
+fn validate_start_config(config: &Path) -> Result<super::document::SettingsDocument> {
     super::document::SettingsDocument::load(config)
-        .map(|_| ())
         .context("Winiri was not started because the selected configuration is invalid or changed while loading")
 }
 
@@ -962,6 +969,7 @@ mod tests {
             config_revision: 0,
             update_available: false,
             ui_access: false,
+            admin_helper: String::new(),
         };
         assert!(verify_identity(
             &id,

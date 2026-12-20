@@ -126,7 +126,9 @@ environment, never the command line:
 | `WINIRI_SIGNING_NO_TIMESTAMP=1` | skip the timestamp (offline local tests only) |
 
 In `release.yml`, **Sign release binaries** signs `winiri.exe`, `winiri-ctl.exe`,
-`winiri-settings.exe` and `winiri-shell.exe` before packaging. `package-windows.ps1 -Sign -RequireTrusted` refuses an untrusted payload or one
+`winiri-settings.exe`, `winiri-elevated.exe` and `winiri-shell.exe` before packaging.
+Only the installer includes `winiri-elevated.exe`. The portable ZIP omits it.
+`package-windows.ps1 -Sign -RequireTrusted` refuses an untrusted payload or one
 not signed by that certificate, signs the setup program and its uninstaller through Inno
 Setup's `SignTool` hook, and records the signer in the installer manifest (`signing`).
 

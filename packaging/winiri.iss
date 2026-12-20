@@ -89,6 +89,7 @@ Name: "shell"; Description: "winiri-shell: a status bar with volume, network, Bl
 ; Payload removal is hash-checked by CurUninstallStepChanged. Modified files survive.
 Source: "{#Stage}\payload\winiri.exe"; DestDir: "{app}"; Flags: ignoreversion uninsneveruninstall
 Source: "{#Stage}\payload\winiri-ctl.exe"; DestDir: "{app}"; Flags: ignoreversion uninsneveruninstall
+Source: "{#Stage}\payload\winiri-elevated.exe"; DestDir: "{app}"; Flags: ignoreversion uninsneveruninstall
 Source: "{#Stage}\payload\winiri-settings.exe"; DestDir: "{app}"; Flags: ignoreversion uninsneveruninstall
 Source: "{#Stage}\payload\winiri-shell.exe"; DestDir: "{app}"; Components: shell; Flags: ignoreversion uninsneveruninstall
 Source: "{#Stage}\payload\README.md"; DestDir: "{app}"; Flags: ignoreversion uninsneveruninstall
@@ -300,7 +301,7 @@ begin
 end;
 
 const
-  PayloadCount = 9;
+  PayloadCount = 10;
 
 function PayloadName(I: Integer): String;
 begin
@@ -314,6 +315,7 @@ begin
     6: Result := 'LICENSE';
     7: Result := 'winiri-shell.exe';
     8: Result := 'THIRD-PARTY-NOTICES';
+    9: Result := 'winiri-elevated.exe';
   end;
 end;
 

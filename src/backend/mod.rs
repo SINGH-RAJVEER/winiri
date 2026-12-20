@@ -1,5 +1,6 @@
 pub mod accent;
 mod activation;
+pub mod admin;
 pub mod aumid;
 pub mod cbt_hook;
 pub mod cloak;
@@ -1288,6 +1289,9 @@ impl BackendHandle {
             request_redraw(hwnd_win);
             return Ok(());
         }
+        if flags.0 & no_move_or_size == 0 && admin::request(hwnd, admin::Action::Place(rect)) {
+            return Ok(());
+        }
         // Fallback 1: MoveWindow (works on some stubborn windows)
         let move_result = unsafe {
             MoveWindow(
@@ -1445,7 +1449,8 @@ impl BackendHandle {
                 hidden::forget_cloak(hwnd);
             }
             if needs_native_show {
-                let started = unsafe { ShowWindowAsync(hwnd_win, SW_SHOWNA) }.as_bool();
+                let started = admin::request(hwnd, admin::Action::Show)
+                    || unsafe { ShowWindowAsync(hwnd_win, SW_SHOWNA) }.as_bool();
                 if !started && unsafe { !IsWindowVisible(hwnd_win).as_bool() } {
                     hidden::abandon_show(hwnd);
                 }
@@ -1470,8 +1475,10 @@ impl BackendHandle {
         } else {
             let _ = cloak::uncloak(hwnd);
         }
-        unsafe {
-            let _ = ShowWindowAsync(hwnd_win, SW_HIDE);
+        if !admin::request(hwnd, admin::Action::Hide) {
+            unsafe {
+                let _ = ShowWindowAsync(hwnd_win, SW_HIDE);
+            }
         }
         Ok(())
     }
@@ -1609,6 +1616,9 @@ impl BackendHandle {
                 let _ = ShowWindowAsync(hwnd_win, SW_RESTORE);
             }
 
+            if !superseded() && admin::request(hwnd, admin::Action::Focus) {
+                return Ok(());
+            }
             // 2. Plain request.
             if SetForegroundWindow(hwnd_win).as_bool() {
                 debug!("activate_window: SetForegroundWindow OK hwnd={}", hwnd);
@@ -1755,6 +1765,9 @@ impl BackendHandle {
     /// the plain `GetWindowRect` rectangle recorded at that time, so unlike
     /// [`Self::set_window_position`] no shadow-margin compensation is applied.
     pub fn restore_window_rect(&self, hwnd: isize, rect: Rect) -> Result<()> {
+        if admin::request(hwnd, admin::Action::Place(rect)) {
+            return Ok(());
+        }
         let hwnd_win = HWND(hwnd as *mut std::ffi::c_void);
         unsafe {
             SetWindowPos(

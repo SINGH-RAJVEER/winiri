@@ -113,7 +113,7 @@ try {
     $app = Join-Path $root ('Programs\Winiri caf' + [char]0xe9 + ' ' + $unicode)
     $data = Join-Path $root 'Roaming\winiri'
     foreach ($dir in @($bin, $legacy, $data)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
-    foreach ($name in @('winiri.exe', 'winiri-ctl.exe', 'winiri-settings.exe', 'winiri-shell.exe')) { New-PeFixture (Join-Path $bin $name) $nativeMachine 2 }
+    foreach ($name in @('winiri.exe', 'winiri-ctl.exe', 'winiri-settings.exe', 'winiri-elevated.exe', 'winiri-shell.exe')) { New-PeFixture (Join-Path $bin $name) $nativeMachine 2 }
     foreach ($name in @('winiri.exe', 'winiri-ctl.exe')) { New-PeFixture (Join-Path $legacy $name) $nativeMachine 1 }
     $legacyDaemonHash = Hash (Join-Path $legacy 'winiri.exe')
     $legacyCtlHash = Hash (Join-Path $legacy 'winiri-ctl.exe')
@@ -139,19 +139,19 @@ try {
     Assert ($manifest.version -ceq '0.1.0') 'Wrong product version.'
     Assert ($manifest.build_commit -ceq '1234567890abcdef') 'Missing source identity.'
     Assert ($manifest.target -ceq $nativeTarget) 'Wrong target identity.'
-    Assert (@($manifest.files | Where-Object { $_.name -like '*.exe' }).Count -eq 4) 'Setup must contain daemon, CLI, settings and shell.'
+    Assert (@($manifest.files | Where-Object { $_.name -like '*.exe' }).Count -eq 5) 'Setup must contain daemon, CLI, settings, helper and shell.'
     Assert ((Get-Content -LiteralPath $package.Sha256 -Raw).StartsWith((Hash $package.Setup))) 'Setup checksum mismatch.'
-    foreach ($name in @('winiri.exe', 'winiri-ctl.exe', 'winiri-settings.exe', 'winiri-shell.exe')) {
+    foreach ($name in @('winiri.exe', 'winiri-ctl.exe', 'winiri-settings.exe', 'winiri-elevated.exe', 'winiri-shell.exe')) {
         Assert (@($manifest.files | Where-Object { $_.name -ceq $name -and $_.sha256 -ceq (Hash (Join-Path $bin $name)) }).Count -eq 1) "Missing payload hash: $name"
     }
     $upgradeBin = Join-Path $root 'upgrade binaries'
     New-Item -ItemType Directory -Path $upgradeBin | Out-Null
-    foreach ($name in @('winiri.exe', 'winiri-ctl.exe', 'winiri-settings.exe', 'winiri-shell.exe')) { New-PeFixture (Join-Path $upgradeBin $name) $nativeMachine 4 }
+    foreach ($name in @('winiri.exe', 'winiri-ctl.exe', 'winiri-settings.exe', 'winiri-elevated.exe', 'winiri-shell.exe')) { New-PeFixture (Join-Path $upgradeBin $name) $nativeMachine 4 }
     $upgradeArgs = $packageArgs.Clone(); $upgradeArgs.Bin = $upgradeBin; $upgradeArgs.Version = '0.1.1'; $upgradeArgs.BuildCommit = 'fedcba0987654321'
     $upgrade = & $packager @upgradeArgs
     $sameVersionBin = Join-Path $root 'same version new commit binaries'
     New-Item -ItemType Directory -Path $sameVersionBin | Out-Null
-    foreach ($name in @('winiri.exe', 'winiri-ctl.exe', 'winiri-settings.exe', 'winiri-shell.exe')) { New-PeFixture (Join-Path $sameVersionBin $name) $nativeMachine 3 }
+    foreach ($name in @('winiri.exe', 'winiri-ctl.exe', 'winiri-settings.exe', 'winiri-elevated.exe', 'winiri-shell.exe')) { New-PeFixture (Join-Path $sameVersionBin $name) $nativeMachine 3 }
     $sameVersionArgs = $packageArgs.Clone(); $sameVersionArgs.Bin = $sameVersionBin; $sameVersionArgs.BuildCommit = 'abcdef1234567890'
     $sameVersion = & $packager @sameVersionArgs
 
@@ -179,7 +179,7 @@ try {
     Remove-Item -LiteralPath $foreignMetadata
     [IO.Directory]::Delete((Join-Path $app '.setup'), $false)
     Run-Setup $package.Setup $setupArgs (Join-Path $root 'install.log')
-    foreach ($name in @('winiri.exe', 'winiri-ctl.exe', 'winiri-settings.exe', 'winiri-shell.exe')) {
+    foreach ($name in @('winiri.exe', 'winiri-ctl.exe', 'winiri-settings.exe', 'winiri-elevated.exe', 'winiri-shell.exe')) {
         Assert ((Hash (Join-Path $app $name)) -ceq (Hash (Join-Path $bin $name))) "Wrong installed bytes: $name"
     }
     Assert (-not (Test-Path -LiteralPath (Join-Path $legacy 'winiri.exe'))) 'Competing legacy daemon remains.'
@@ -227,8 +227,10 @@ try {
     # Repair a missing file using the retained package, preserving unknown app-local data.
     [IO.File]::WriteAllText((Join-Path $app 'keep-user-file.txt'), 'keep exact bytes')
     Remove-Item -LiteralPath (Join-Path $app 'winiri-settings.exe')
+    Remove-Item -LiteralPath (Join-Path $app 'winiri-elevated.exe')
     Run-Setup (Join-Path $recovery 'WiniriSetup.exe') ($setupArgs + '/REPAIR') (Join-Path $root 'repair.log')
     Assert ((Hash (Join-Path $app 'winiri-settings.exe')) -ceq (Hash (Join-Path $bin 'winiri-settings.exe'))) 'Repair failed to restore settings.'
+    Assert ((Hash (Join-Path $app 'winiri-elevated.exe')) -ceq (Hash (Join-Path $bin 'winiri-elevated.exe'))) 'Repair failed to restore the helper.'
     Assert ([IO.File]::ReadAllText((Join-Path $app 'keep-user-file.txt')) -ceq 'keep exact bytes') 'Repair deleted unknown files.'
     $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($regPath + '\Environment')
     Assert ($key.GetValue('Path', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames) -ceq $pathAfterPreRepair) 'Repair duplicated the canonical PATH entry or lost a prior unrelated PATH edit.'
@@ -247,7 +249,7 @@ try {
     Assert ($stringBackup.Count -eq 1 -and $stringBackup[0]['kind'] -ceq '2' -and $stringBackup[0]['bytes.hex'] -ceq $expectedStringBytes) 'Registration backup did not preserve exact Unicode value bytes/type.'
 
     Run-Setup $sameVersion.Setup $setupArgs (Join-Path $root 'same-version-new-commit-upgrade.log')
-    foreach ($name in @('winiri.exe', 'winiri-ctl.exe', 'winiri-settings.exe', 'winiri-shell.exe')) {
+    foreach ($name in @('winiri.exe', 'winiri-ctl.exe', 'winiri-settings.exe', 'winiri-elevated.exe', 'winiri-shell.exe')) {
         Assert ((Hash (Join-Path $app $name)) -ceq (Hash (Join-Path $sameVersionBin $name))) "Same-version upgrade failed to replace owned bytes: $name"
     }
     $sameVersionInstalled = Get-Content -LiteralPath (Join-Path $app '.setup\package.json') -Raw | ConvertFrom-Json
@@ -270,7 +272,7 @@ try {
     Assert ([IO.File]::ReadAllText((Join-Path $app 'winiri-settings.exe')) -ceq 'user-modified packaged image') 'Upgrade overwrote a modified package file.'
     Copy-Item -LiteralPath (Join-Path $sameVersionBin 'winiri-settings.exe') -Destination (Join-Path $app 'winiri-settings.exe') -Force
     Run-Setup $upgrade.Setup $setupArgs (Join-Path $root 'upgrade.log')
-    foreach ($name in @('winiri.exe', 'winiri-ctl.exe', 'winiri-settings.exe', 'winiri-shell.exe')) {
+    foreach ($name in @('winiri.exe', 'winiri-ctl.exe', 'winiri-settings.exe', 'winiri-elevated.exe', 'winiri-shell.exe')) {
         Assert ((Hash (Join-Path $app $name)) -ceq (Hash (Join-Path $upgradeBin $name))) "Upgrade failed to replace owned bytes: $name"
     }
     Assert ((Hash $config) -ceq $configHash -and (Hash $include) -ceq $includeHash) 'Upgrade changed configuration.'
@@ -278,6 +280,7 @@ try {
 
     Run-Setup $uninstaller @() (Join-Path $root 'uninstall.log')
     Assert (-not (Test-Path -LiteralPath (Join-Path $app 'winiri.exe'))) 'Uninstall left the packaged daemon.'
+    Assert (-not (Test-Path -LiteralPath (Join-Path $app 'winiri-elevated.exe'))) 'Uninstall left the packaged helper.'
     Assert ([IO.File]::ReadAllText((Join-Path $app 'keep-user-file.txt')) -ceq 'keep exact bytes') 'Uninstall deleted user files.'
     Assert ([IO.File]::ReadAllText((Join-Path $app 'WINDOWS-SETUP.md')) -ceq 'user-edited package documentation') 'Uninstall deleted a modified package file.'
     Remove-Item -LiteralPath (Join-Path $app 'WINDOWS-SETUP.md')
@@ -411,7 +414,7 @@ try {
 
     # The same source builds the other architecture and rejects mixed component architectures.
     foreach ($name in @('winiri.exe', 'winiri-ctl.exe')) { Copy-Item -LiteralPath (Join-Path $recovery ('legacy\' + $name)) -Destination (Join-Path $legacy $name) }
-    foreach ($name in @('winiri.exe', 'winiri-ctl.exe', 'winiri-settings.exe', 'winiri-shell.exe')) { New-PeFixture (Join-Path $bin $name) $otherMachine 3 }
+    foreach ($name in @('winiri.exe', 'winiri-ctl.exe', 'winiri-settings.exe', 'winiri-elevated.exe', 'winiri-shell.exe')) { New-PeFixture (Join-Path $bin $name) $otherMachine 3 }
     $otherArgs = $packageArgs.Clone(); $otherArgs.Target = $otherTarget
     $otherPackage = & $packager @otherArgs
     Assert (Test-Path -LiteralPath $otherPackage.Setup) 'Other architecture package build failed.'

@@ -34,6 +34,8 @@ pub struct Config {
     /// Screen-reader announcements (niri's Accessibility support).  On by default, as in
     /// niri; `accessibility false` turns them off (winiri extension).
     pub accessibility: bool,
+    /// Request the separate window management helper at daemon startup.
+    pub manage_admin_windows: bool,
     /// niri `debug { … }`: the one option with a Windows meaning.
     pub debug: DebugConfig,
     /// `shell { }`: whether winiri runs winiri-shell, and the options it forwards to the shell over
@@ -112,6 +114,7 @@ impl Default for Config {
             switch_events: Default::default(),
             disable_failed_config_notification: false,
             accessibility: true,
+            manage_admin_windows: false,
             debug: DebugConfig::default(),
             shell: super::shell_config::ShellConfig::default(),
             updates: UpdatesConfig::default(),

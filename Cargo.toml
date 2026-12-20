@@ -20,6 +20,10 @@ path = "src/bin/ctl.rs"
 name = "winiri-settings"
 path = "src/bin/settings.rs"
 
+[[bin]]
+name = "winiri-elevated"
+path = "src/bin/elevated.rs"
+
 [dependencies]
 anyhow = "1.0"
 clap = { version = "4.5", features = ["derive"] }

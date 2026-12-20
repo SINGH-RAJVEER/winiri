@@ -5,6 +5,10 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- You can now tile apps you run as administrator. Turn on **Manage administrator
+  windows** in Settings, save and restart Winiri. Windows asks for permission
+  to run a separate helper at each start. This requires the default installation.
+
 ## [0.3.7] — 2026-12-20
 
 - The shell now shows a notification bell and tray beside the clock.

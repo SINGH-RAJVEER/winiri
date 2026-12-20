@@ -31,6 +31,13 @@ bluetooth, volume, brightness, battery, keyboard-layout, clock, notifications, p
 
 pub const FIELDS: &[FieldSpec] = &[
     FieldSpec {
+        key: "manage_admin_windows",
+        label: "Manage administrator windows",
+        hint: "Save and restart Winiri to enable. Approve the helper at each start. Requires the default installation.",
+        page: 1,
+        kind: FieldKind::Boolean,
+    },
+    FieldSpec {
         key: "updates_check",
         label: "Check for updates",
         hint: "Once a day; a notification says when a new version is out",
@@ -361,6 +368,7 @@ pub fn initial_values(c: &Config) -> Values {
             "empty_workspace_above_first",
             c.layout.empty_workspace_above_first.to_string(),
         ),
+        ("manage_admin_windows", c.manage_admin_windows.to_string()),
         ("shell_on", c.shell.on.to_string()),
         ("updates_check", c.updates.check_automatically.to_string()),
         (
@@ -472,6 +480,7 @@ pub fn changed_fragment(before: &Values, after: &Values) -> Result<String> {
         String::new(),
     );
     let (mut depth, mut touchpad, mut corners) = (String::new(), String::new(), String::new());
+    let mut root = String::new();
     let mut updates = String::new();
     let (mut shell, mut bar, mut clock, mut osd, mut notifications) = (
         String::new(),
@@ -606,6 +615,9 @@ pub fn changed_fragment(before: &Values, after: &Values) -> Result<String> {
                 "shell_notifications" => {
                     notifications.push_str(&format!("on {};\n", boolean(value)?))
                 }
+                "manage_admin_windows" => {
+                    root.push_str(&format!("manage-admin-windows {};\n", boolean(value)?))
+                }
                 "updates_check" => {
                     updates.push_str(&format!("check-automatically {};\n", boolean(value)?))
                 }
@@ -631,7 +643,7 @@ pub fn changed_fragment(before: &Values, after: &Values) -> Result<String> {
     shell.push_str(&block("osd", &osd));
     shell.push_str(&block("notifications", &notifications));
     let result = format!(
-        "{}{}{}{}{}{}{}",
+        "{root}{}{}{}{}{}{}{}",
         block("layout", &layout),
         block("input", &input),
         block("animations", &animations),
@@ -967,6 +979,18 @@ on false;
         assert!(!result.has_errors(), "{:?}", result.issues);
         assert!(!result.config.layout.hide_caption_buttons);
         assert_eq!(result.config.layout.inner_gaps, 8.0, "the rest is kept");
+    }
+
+    #[test]
+    fn admin_windows_require_opt_in_and_can_be_disabled() {
+        let original = initial_values(&decode_text("", "test", None).config);
+        assert_eq!(original["manage_admin_windows"], "false");
+        let mut enabled = original.clone();
+        enabled.insert("manage_admin_windows".into(), "true".into());
+        let on = changed_fragment(&original, &enabled).unwrap();
+        assert!(compose("", &on).config.manage_admin_windows);
+        let off = changed_fragment(&enabled, &original).unwrap();
+        assert!(!compose(&on, &off).config.manage_admin_windows);
     }
 
     #[test]

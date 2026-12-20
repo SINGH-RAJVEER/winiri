@@ -1,11 +1,12 @@
 # Windows setup
 
 Winiri installs for all users of the PC at `C:\Program Files\Winiri`. Setup asks for
-administrator rights once; Winiri itself runs as you, never as administrator, and does
-not prompt when it starts. (A future signed release uses this location to manage the
-windows of programs run as administrator, which Windows allows only for software
-installed under Program Files: see [Elevation](ELEVATION.md).) Without administrator
-rights, use the portable ZIP instead. Open **Winiri Settings** from Start to configure
+administrator rights. Winiri runs as you and starts without a prompt by default.
+To tile apps you run as administrator, enable **Manage administrator windows** in
+**Winiri Settings > Layout**, save and restart Winiri. Windows asks you to approve
+the separate helper at each start. See [Elevation](ELEVATION.md) for details.
+The portable ZIP works without administrator rights and omits the helper.
+Open **Winiri Settings** from Start to configure
 it. Winiri starts automatically the next time you sign in after a fresh install. To
 start it right away, open **Winiri** from Start. You can turn off **Start with
 Windows** in Winiri Settings; that choice is per user. No additional UI runtime is
@@ -25,7 +26,7 @@ Setup asks what to install:
 - **Winiri and winiri-shell** (the default): the window manager plus `winiri-shell.exe`, the
   status bar with its volume, network, Bluetooth, battery and media panels and notification
   pop-ups (`shell { }` in the configuration).
-- **Winiri only**: the window manager, CLI and Settings. A configuration Winiri creates for you
+- **Winiri only**: the window manager, CLI, Settings and helper. A configuration Winiri creates for you
   then has the shell turned off. An existing configuration that turns it on says once per
   start that the bar was not found; set `shell { off }`.
 
