@@ -9,7 +9,7 @@ pub struct Tile {
     /// Starts as `Rect::default()` (all-zero) until `calculate_positions` has run.
     /// Populated by `TilingEngine::apply_layout_for_monitor` after each pass.
     pub cached_bounds: Rect,
-    /// Rate-limiter for configure dispatching (~60 fps by default).
+    /// Rate-limiter for configure dispatching (unlimited by default).
     /// `intent()` is consulted by `apply_layout_for_monitor` to skip Throttled
     /// positions and `mark_sent()` is called for every tile that had its
     /// position actually issued.
@@ -66,7 +66,7 @@ impl Tile {
             window_id,
             size: Size::new(800, 600),
             cached_bounds: Rect::default(),
-            configure_throttle: ConfigureThrottle::default_60fps(),
+            configure_throttle: ConfigureThrottle::unthrottled(),
             preferred_height: None,
             height_proportion: None,
             height_preset_idx: None,

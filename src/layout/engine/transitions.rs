@@ -147,10 +147,14 @@ impl TilingEngine {
     /// preserving neighbour/camera motion and allowing the application to repaint.
     /// A workspace slide is playing on `output`.
     pub(super) fn workspace_slide_playing(&self, output: OutputId) -> bool {
-        self.transitions
-            .active
-            .values()
-            .any(|a| a.output == output && a.effect == Effect::Workspace)
+        self.animation
+            .get_value(&AnimationTarget::WorkspaceX(output))
+            .is_some()
+            || self
+                .transitions
+                .active
+                .values()
+                .any(|a| a.output == output && a.effect == Effect::Workspace)
     }
 
     pub(super) fn begin_content_resize(&mut self, wid: WindowId, from: Rect, to: Rect) {
@@ -253,118 +257,6 @@ impl TilingEngine {
             }],
             self.motion.close_kind(),
         );
-    }
-
-    fn visible_workspace_tiles(&self, output: OutputId) -> Vec<(WindowId, Rect)> {
-        let Some(monitor) = self.monitors.get(&output) else {
-            return Vec::new();
-        };
-        let mut windows: Vec<_> = monitor
-            .workspace()
-            .into_iter()
-            .flat_map(|ws| &ws.columns)
-            .flat_map(|c| {
-                c.visible_tile_indices()
-                    .into_iter()
-                    .map(|i| c.tiles[i].window_id)
-            })
-            .filter(|wid| {
-                !self.sticky_windows.contains(wid) && !self.native_moves.contains_key(wid)
-            })
-            .filter_map(|wid| {
-                let rect = self.applied_state.get(&wid).map(|s| s.rect)?;
-                rect.intersects(monitor.bounds).then_some((wid, rect))
-            })
-            .collect();
-        windows.extend(
-            self.float_homes
-                .iter()
-                .filter(|(wid, h)| {
-                    h.output == output
-                        && h.workspace == monitor.active_workspace
-                        && !self.minimized.contains_key(wid)
-                        && !self.sticky_windows.contains(wid)
-                })
-                .map(|(wid, h)| (*wid, h.rect))
-                .filter(|(_, r)| r.intersects(monitor.bounds)),
-        );
-        windows
-    }
-
-    /// Both workspace sets remain redirection sources until the same driver ends
-    /// their slide. Retained sources bypass only inactive-workspace hiding, not
-    /// membership, focus, monitor selection or the float stacking model.
-    pub(super) fn switch_workspace_composited(
-        &mut self,
-        workspace: i32,
-        backend: &BackendHandle,
-    ) -> bool {
-        let kind = self.motion.workspace_kind();
-        if !self.compositing_enabled(kind) {
-            return false;
-        }
-        let Some(output) = self.monitors.focused_id() else {
-            return false;
-        };
-        let Some(monitor) = self.monitors.get(&output) else {
-            return false;
-        };
-        if workspace == monitor.active_workspace {
-            return false;
-        }
-        let (previous, bounds) = (monitor.active_workspace, monitor.bounds);
-        self.cancel_composited_transitions(backend);
-        let outgoing = self.visible_workspace_tiles(output);
-        self.transitions
-            .retained
-            .extend(outgoing.iter().map(|(w, _)| *w));
-        self.transitions.preparing = true;
-        if let Some(monitor) = self.monitors.get_mut(&output) {
-            monitor.switch_workspace(workspace);
-        }
-        self.maintain_empty_workspace(output);
-        self.animation.cancel(&AnimationTarget::ScrollX(output));
-        self.animation.cancel(&AnimationTarget::WorkspaceX(output));
-        self.reveal_focused_column(output);
-        self.apply_layout_for_monitor(output, backend);
-        let incoming = self.visible_workspace_tiles(output);
-        self.transitions.preparing = false;
-        let dy = if workspace > previous {
-            bounds.size.h as i32
-        } else {
-            -(bounds.size.h as i32)
-        };
-        let shifted =
-            |r: Rect, dy: i32| Rect::new(r.loc.x, r.loc.y.saturating_add(dy), r.size.w, r.size.h);
-        let mut tiles: Vec<_> = outgoing
-            .into_iter()
-            .map(|(wid, rect)| Tile {
-                source: wid.as_isize(),
-                from: rect,
-                to: shifted(rect, -dy),
-                clip: bounds,
-                outgoing: true,
-                snapshot: None,
-            })
-            .collect();
-        tiles.extend(incoming.into_iter().map(|(wid, rect)| Tile {
-            source: wid.as_isize(),
-            from: shifted(rect, dy),
-            to: rect,
-            clip: bounds,
-            outgoing: false,
-            snapshot: None,
-        }));
-        // Focus before the pump cloaks: shell activation must not undo our transient cloak.
-        if let Some(wid) = self.monitors.get(&output).and_then(|m| m.focus_window) {
-            self.activate_now(wid, backend);
-        }
-        self.reconcile_float_z_order();
-        if !self.start_transition(Effect::Workspace, output, tiles, kind) {
-            self.transitions.retained.clear();
-            self.apply_layout_for_monitor(output, backend);
-        }
-        true
     }
 
     /// Called once per existing frame. Input only cancels/snap; it is never queued

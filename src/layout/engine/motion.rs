@@ -17,6 +17,7 @@ impl TilingEngine {
         self.animation.cancel_all();
         self.gesture_output = None;
         self.gesture_workspace_offset = None;
+        self.workspace_slide_out = None;
         self.animating_rects.clear();
         self.animation.set_enabled(options.enabled);
         self.animation.set_kind(options.workspace_kind());
@@ -103,6 +104,7 @@ impl TilingEngine {
         }
 
         let mut outputs = Vec::new();
+        let mut workspace_frames = Vec::new();
         for (target, value) in self.animation.tick(delta_ms) {
             match target {
                 AnimationTarget::ScrollX(output) => {
@@ -115,7 +117,10 @@ impl TilingEngine {
                     }
                     outputs.push((output, true));
                 }
-                AnimationTarget::WorkspaceX(output) => outputs.push((output, false)),
+                AnimationTarget::WorkspaceX(output) => {
+                    workspace_frames.push(output);
+                    outputs.push((output, false));
+                }
                 AnimationTarget::Opacity(wid) => {
                     if let Some(info) = self.tiled_windows.get(&wid) {
                         self.apply_window_opacity(
@@ -137,7 +142,9 @@ impl TilingEngine {
             if self.overview_camera.output == Some(output) {
                 overview_moved = true;
             } else {
+                self.workspace_frame = workspace_frames.contains(&output);
                 self.apply_monitor_layout(output, backend, true, horizontal);
+                self.workspace_frame = false;
             }
         }
         self.frame_in_progress = false;

@@ -25,22 +25,21 @@ use std::time::Duration;
 pub const FALLBACK_REFRESH_HZ: f64 = 60.0;
 /// Below this a "refresh rate" is a bad reading, not a display.
 pub const MIN_REFRESH_HZ: f64 = 10.0;
-/// Above 500 Hz the reading is wrong by more than any real panel.
-pub const MAX_REFRESH_HZ: f64 = 500.0;
 /// One tick may not claim more animation time than this. A machine that was suspended (a
 /// QPC jump of minutes) must not resolve every timeline in one invisible step.
 pub const MAX_FRAME_DELTA_MS: u32 = 1_000;
 
-/// The interval of a display refresh rate in Hz, clamped to a plausible range.
+/// The interval of a display refresh rate in Hz. There is no upper limit: however fast the
+/// panel refreshes, frames are paced to it.
 pub fn interval_from_hz(hz: f64) -> Duration {
     let hz = if hz.is_finite() && hz > 0.0 {
         hz
     } else {
         FALLBACK_REFRESH_HZ
     };
-    let hz = hz.clamp(MIN_REFRESH_HZ, MAX_REFRESH_HZ);
+    let hz = hz.max(MIN_REFRESH_HZ);
     let micros = (1_000_000.0 / hz).round() as u64;
-    Duration::from_micros(micros.max(1_000))
+    Duration::from_micros(micros.max(1))
 }
 
 /// Windows reports refresh rates in millihertz (`59_940` for 59.94 Hz).
@@ -410,10 +409,9 @@ mod tests {
         assert_eq!(interval_from_hz(f64::NAN), fallback_interval());
         assert_eq!(interval_from_hz(-5.0), fallback_interval());
         assert_eq!(interval_from_hz(1.0), interval_from_hz(MIN_REFRESH_HZ));
-        assert_eq!(
-            interval_from_hz(100_000.0),
-            interval_from_hz(MAX_REFRESH_HZ)
-        );
+        // No ceiling: a 1000 Hz panel gets 1 ms frames and a faster one shorter still.
+        assert_eq!(interval_from_hz(1_000.0), Duration::from_micros(1_000));
+        assert_eq!(interval_from_hz(2_000.0), Duration::from_micros(500));
         assert_eq!(interval_from_millihertz(0), fallback_interval());
         assert!(fallback_interval() >= Duration::from_millis(16));
         assert!(fallback_interval() < Duration::from_millis(17));

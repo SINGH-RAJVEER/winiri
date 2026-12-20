@@ -87,6 +87,7 @@ mod strip_model;
 mod tabs;
 mod transitions;
 mod work_area;
+mod workspace_slide;
 
 // ---------------------------------------------------------------------------
 // Per-window applied-state cache
@@ -164,6 +165,17 @@ struct MinimizedWindow {
     was_fullscreen: bool,
     /// The app removed native visibility, as when closing to the notification area.
     hidden_by_app: bool,
+}
+
+/// The workspace a vertical slide is leaving.  Its tiles stay shown and move with the same
+/// offset as the incoming ones, one work area away from them, until the slide ends.
+#[derive(Debug, Clone)]
+struct WorkspaceSlideOut {
+    output: OutputId,
+    /// Where the slide's offset starts: the incoming workspace's distance from its place.
+    from_offset: f64,
+    /// Each tile's layout rectangle when the slide started.
+    windows: Vec<(WindowId, Rect)>,
 }
 
 /// A monitor that was unplugged, kept until it comes back so that its windows go back to it.
@@ -971,6 +983,9 @@ pub struct TilingEngine {
     /// the loop looking every 33 ms.
     last_noted_workspace: Option<i32>,
     frame_in_progress: bool,
+    /// The layout pass running is a frame of a vertical workspace slide: like a horizontal
+    /// camera frame it is paced by the animation driver, not the configure throttle.
+    workspace_frame: bool,
     /// Where each tile was last seen, so `locate_window` need not scan every column of
     /// every workspace (layout passes look up each tile several times per frame). Only a
     /// hint: every hit is checked against the live columns before it is returned, and a
@@ -986,6 +1001,8 @@ pub struct TilingEngine {
     transitions: transitions::Transitions,
     gesture_output: Option<OutputId>,
     gesture_workspace_offset: Option<(OutputId, f64)>,
+    /// The tiles of the workspace a slide is leaving, shown until the slide ends.
+    workspace_slide_out: Option<WorkspaceSlideOut>,
     // ---- Item 3: sticky windows (visible on all workspaces) ----
     /// Windows marked sticky by the user; they float above all workspaces and
     /// are never hidden during workspace switches.
@@ -1080,12 +1097,14 @@ impl TilingEngine {
             animation_wake: None,
             last_noted_workspace: None,
             frame_in_progress: false,
+            workspace_frame: false,
             location_index: HashMap::new(),
             location_index_stale: std::sync::atomic::AtomicBool::new(true),
             applying_batch: false,
             transitions: Default::default(),
             gesture_output: None,
             gesture_workspace_offset: None,
+            workspace_slide_out: None,
             sticky_windows: HashSet::new(),
             focus_history: focus_actions::FocusHistory::default(),
             foreground_observations: foreground::ForegroundReducer::default(),
@@ -2905,7 +2924,11 @@ impl TilingEngine {
             .filter(|(ws_id, _)| **ws_id != active_ws)
             .flat_map(|(_, ws)| ws.columns.iter())
             .flat_map(|column| column.tiles.iter().map(|tile| tile.window_id))
-            .filter(|wid| !self.sticky_windows.contains(wid) && !self.transitions.retained(*wid))
+            .filter(|wid| {
+                !self.sticky_windows.contains(wid)
+                    && !self.transitions.retained(*wid)
+                    && !self.sliding_out(*wid)
+            })
             .collect();
 
         for wid in to_hide {
@@ -3198,6 +3221,8 @@ impl TilingEngine {
             return;
         }
         let overview_active = self.is_overview() && self.thumbnail_overview.is_none();
+        // A finished or cancelled slide gives its outgoing windows back to the hiding below.
+        self.expire_slide_out(output_id, overview_active);
         if !overview_active {
             self.hide_inactive_tabs_for_monitor(output_id, backend);
             self.hide_inactive_workspace_windows_for_monitor(output_id, backend);
@@ -3347,6 +3372,11 @@ impl TilingEngine {
         } else {
             positions
         };
+        let positions = if overview_active {
+            positions
+        } else {
+            self.with_slide_out_positions(output_id, positions)
+        };
 
         // Overview and workspace slides can deliberately place tiles outside the output.
         let park_offscreen = !overview_active && slide_offset_y == 0;
@@ -3427,6 +3457,7 @@ impl TilingEngine {
         // is kept for API compatibility with the auto-float block below.
         let mut windows_to_auto_float: Vec<WindowId> = Vec::new();
         let mut batch_positions = Vec::new();
+        let camera_frame = horizontal_frame || self.workspace_frame;
         // The width this pass asks each window for, in pixels of the whole tile.  niri asks
         // again for the column's width *intent* on every layout pass
         // (`scrolling.rs:1293-1300`, `column.update_tile_sizes`); once that request is
@@ -3600,7 +3631,7 @@ impl TilingEngine {
             // The camera driver paces its own frames. Its final sample also has
             // to land even if the preceding configure was sent moments ago.
             let skip_pos = viewport_managed
-                || (!horizontal_frame
+                || (!camera_frame
                     && matches!(
                         intent,
                         ConfigureIntent::NotNeeded | ConfigureIntent::Throttled
@@ -3770,7 +3801,7 @@ impl TilingEngine {
                 batch_positions.push((
                     window_id,
                     inset_rect,
-                    horizontal_frame && prior.rect.size == inset_rect.size,
+                    camera_frame && prior.rect.size == inset_rect.size,
                 ));
                 // Track as attempted for configure-throttle bookkeeping regardless of
                 // whether the batch commit succeeds for this individual entry.
@@ -4866,9 +4897,7 @@ impl TilingEngine {
 
     /// Switch to a specific workspace
     pub fn switch_workspace(&mut self, workspace_id: i32, backend: &BackendHandle) {
-        if self.switch_workspace_in_overview(workspace_id, backend)
-            || self.switch_workspace_composited(workspace_id, backend)
-        {
+        if self.switch_workspace_in_overview(workspace_id, backend) {
             return;
         }
         let focused_output = match self.monitors.focused_id() {
@@ -4910,8 +4939,22 @@ impl TilingEngine {
                 .as_ref()
                 .map(|c| c.animations.workspace_transition)
                 .unwrap_or(true)
+            && !self.motion.workspace_kind().is_off()
+            && self.motion.slowdown > 0.0
             && prev_ws_id != workspace_id
             && work_area_h > 0;
+        let slide_from = if moves_down {
+            work_area_h
+        } else {
+            -work_area_h
+        };
+        // The outgoing workspace slides out with the same offset as the incoming one
+        // slides in, by moving the real windows like a horizontal scroll does.
+        let outgoing = if want_slide {
+            self.slide_out_tiles(focused_output)
+        } else {
+            Vec::new()
+        };
 
         // Get current workspace windows to hide
         let current_windows: Vec<WindowId> = self
@@ -4949,9 +4992,19 @@ impl TilingEngine {
         } else {
             current_windows
         };
+        // A slide still playing from an earlier switch hands its windows to this one: the
+        // ones it was moving out are hidden by the layout pass, which no longer exempts them.
+        self.workspace_slide_out = (!outgoing.is_empty()).then(|| WorkspaceSlideOut {
+            output: focused_output,
+            from_offset: f64::from(slide_from),
+            windows: outgoing,
+        });
         for wid in current_windows {
             if self.sticky_windows.contains(&wid) {
                 continue; // sticky windows stay visible at all times
+            }
+            if self.sliding_out(wid) {
+                continue; // hidden when its slide ends
             }
             let _ = backend.show_window(wid.as_isize(), false);
             // Remember that winiri hid it, and when: see `sync_os_foreground`.
@@ -4975,15 +5028,52 @@ impl TilingEngine {
         }
 
         let mut shown: Vec<WindowId> = Vec::new();
+        let mut staged_rects: Vec<(WindowId, Rect)> = Vec::new();
         if let Some(monitor) = self.monitors.get(&focused_output) {
             if let Some(workspace) = monitor.workspace() {
                 for col in &workspace.columns {
                     for tile in &col.tiles {
-                        let _ = backend.show_window(tile.window_id.as_isize(), true);
-                        shown.push(tile.window_id);
+                        let wid = tile.window_id;
+                        // Move a hidden window to where its slide starts before showing it:
+                        // shown at its old place first, it would flash there for a frame.
+                        let staged = want_slide
+                            .then(|| self.applied_state.get(&wid).map(|s| s.rect))
+                            .flatten()
+                            .filter(|r| r.size.w > 0 && r.size.h > 0)
+                            .map(|r| {
+                                Rect::new(
+                                    r.loc.x,
+                                    r.loc.y.saturating_add(slide_from),
+                                    r.size.w,
+                                    r.size.h,
+                                )
+                            });
+                        if let Some(start) = staged {
+                            use windows::Win32::UI::WindowsAndMessaging::{
+                                SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
+                            };
+                            if backend
+                                .set_window_position_exact(
+                                    wid.as_isize(),
+                                    start,
+                                    SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSIZE,
+                                )
+                                .is_ok()
+                            {
+                                staged_rects.push((wid, start));
+                            }
+                        }
+                        let _ = backend.show_window(wid.as_isize(), true);
+                        shown.push(wid);
                     }
                 }
             }
+        }
+        for (wid, start) in staged_rects {
+            self.applied_state
+                .entry(wid)
+                .or_insert_with(AppliedState::unset)
+                .rect = start;
         }
         for wid in shown {
             self.applied_state
@@ -4997,14 +5087,9 @@ impl TilingEngine {
         // `workspace_slide_offset(oid)` and bias every tile's Y position by
         // the returned value, producing the slide in/out effect.
         if want_slide {
-            let from_offset = if moves_down {
-                work_area_h as f64
-            } else {
-                -(work_area_h as f64)
-            };
             // duration_ms = 0 → use the AnimationManager's default duration.
             self.animation
-                .start_workspace_slide(focused_output, from_offset, 0.0, 0);
+                .start_workspace_slide(focused_output, f64::from(slide_from), 0.0, 0);
         }
 
         self.reveal_focused_column(focused_output);
@@ -12871,10 +12956,10 @@ mod tests {
     }
 
     #[test]
-    fn test_configure_throttle_skips_repeated_apply() {
+    fn test_configure_throttle_never_caps_a_repeated_apply() {
         // Verify that after the first apply_all the tile's configure_throttle.last_send
-        // is set, and that a second immediate apply_all does NOT call set_window_position
-        // for the tile (intent becomes Throttled because min_interval hasn't elapsed).
+        // is set, and that a second immediate apply_all may send again: there is no
+        // frame-rate cap on window updates.
 
         let mut engine = make_engine();
         let window = make_window(100, 500, 400);
@@ -12897,19 +12982,16 @@ mod tests {
             );
         }
 
-        // Second apply: default min_interval is 16ms and we're well within that window,
-        // so intent() should be Throttled — no set_window_position for this tile.
+        // Second apply, immediately after: nothing holds it back.
         engine.apply_all(&BackendHandle::default_for_test());
-
-        // Confirm the tile's intent is Throttled (i.e., 16ms has not elapsed).
         {
             let monitor = engine.monitors().get(&oid).unwrap();
             let workspace = monitor.workspace().unwrap();
             let tile = &workspace.columns[0].tiles[0];
-            assert_ne!(
+            assert_eq!(
                 tile.configure_throttle.intent(),
-                ConfigureIntent::ShouldSend,
-                "intent should not be ShouldSend on the second immediate apply"
+                ConfigureIntent::CanSend,
+                "a configure sent a moment ago does not throttle the next one"
             );
         }
     }
@@ -15930,6 +16012,89 @@ mod tests {
             rest_y,
             mid_slide_offset as i32,
             expected,
+        );
+    }
+
+    /// The workspace being left slides out with the one coming in, one work area
+    /// apart, and is hidden once the slide ends.
+    #[test]
+    fn test_workspace_slide_moves_the_outgoing_workspace_too() {
+        let backend = BackendHandle::default_for_test();
+        let mut engine = make_engine_fixed_1920();
+        let oid = engine.focused_output().unwrap();
+        let (first, second) = (WindowId::new(100), WindowId::new(200));
+        engine.add_window(make_window(100, 0, 0), &backend);
+        let (home, below) = (engine.locate_window(first).unwrap().1, 1);
+        engine.switch_workspace(below, &backend);
+        engine.add_window(make_window(200, 0, 0), &backend);
+        engine.switch_workspace(home, &backend);
+        enable_workspace_slide_animations(&mut engine);
+        engine.apply_layout_for_monitor(oid, &backend);
+        let first_at_rest = engine
+            .monitors()
+            .get(&oid)
+            .unwrap()
+            .workspace()
+            .unwrap()
+            .columns[0]
+            .tiles[0]
+            .cached_bounds;
+        assert!(engine.applied_state[&first].visible);
+
+        engine.switch_workspace(below, &backend);
+        assert!(
+            engine.animation().workspace_slide_offset(oid) > 0.0,
+            "a later workspace comes in from below"
+        );
+        assert!(
+            engine.sliding_out(first),
+            "the old workspace is kept for the slide"
+        );
+        assert!(engine.applied_state[&first].visible);
+
+        // A frame of the slide moves both workspaces, one work area apart.
+        engine.tick_animations_with_backend(100, &backend);
+        let offset = engine.animation().workspace_slide_offset(oid);
+        assert!(offset > 0.0 && offset < 1080.0, "mid slide: {offset}");
+        let first_mid = engine.applied_state[&first].rect;
+        let second_mid = engine.applied_state[&second].rect;
+        assert!(engine.applied_state[&first].visible);
+        assert_eq!(
+            second_mid.loc.y - first_mid.loc.y,
+            1080,
+            "the two workspaces move together, one work area apart"
+        );
+        assert!(
+            first_mid.loc.y < first_at_rest.loc.y,
+            "the old workspace moves up: {first_mid:?} from {first_at_rest:?}"
+        );
+
+        // The last frame lands, and the old workspace is hidden.
+        for _ in 0..20 {
+            engine.tick_animations_with_backend(50, &backend);
+        }
+        assert!(engine
+            .animation()
+            .get_value(&crate::layout::AnimationTarget::WorkspaceX(oid))
+            .is_none());
+        assert!(!engine.sliding_out(first));
+        assert!(
+            !engine.applied_state[&first].visible,
+            "hidden after the slide"
+        );
+        assert!(engine.applied_state[&second].visible);
+        let second_at_rest = engine
+            .monitors()
+            .get(&oid)
+            .unwrap()
+            .workspace()
+            .unwrap()
+            .columns[0]
+            .tiles[0]
+            .cached_bounds;
+        assert_eq!(
+            second_at_rest, first_at_rest,
+            "the new workspace ends where the old one was"
         );
     }
 

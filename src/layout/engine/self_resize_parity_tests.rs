@@ -133,7 +133,7 @@ fn apply(engine: &mut TilingEngine, backend: &BackendHandle) {
         for workspace in monitor.workspaces.values_mut() {
             for column in &mut workspace.columns {
                 for tile in &mut column.tiles {
-                    tile.configure_throttle = crate::layout::ConfigureThrottle::default_60fps();
+                    tile.configure_throttle = crate::layout::ConfigureThrottle::unthrottled();
                 }
             }
         }

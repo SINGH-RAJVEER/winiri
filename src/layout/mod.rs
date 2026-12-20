@@ -138,8 +138,10 @@ pub enum ConfigureIntent {
 /// Rate-limiter that produces a `ConfigureIntent` based on elapsed time since
 /// the last configure was dispatched.
 ///
-/// Default `min_interval` is 16 ms (≈60 fps). Call `mark_sent()` each time a
-/// configure is actually dispatched to reset the timer.
+/// By default there is no interval: every configure a layout pass asks for is sent, so
+/// window updates are never capped at a frame rate. A non-zero `min_interval` is a
+/// deliberate hold (startup rules use it). Call `mark_sent()` each time a configure is
+/// actually dispatched to reset the timer.
 ///
 /// Wired into `apply_layout_for_monitor` in `engine.rs`: every pass collects
 /// per-tile intents, skips `Throttled`/`NotNeeded` positions, and calls
@@ -158,9 +160,9 @@ impl ConfigureThrottle {
         }
     }
 
-    /// Default throttle: ~60 fps (16 ms between configures).
-    pub fn default_60fps() -> Self {
-        Self::new(Duration::from_millis(16))
+    /// The default: no rate limit between configures.
+    pub fn unthrottled() -> Self {
+        Self::new(Duration::ZERO)
     }
 
     /// Compute the current intent based on time elapsed since last dispatch.
@@ -185,7 +187,7 @@ impl ConfigureThrottle {
 
 impl Default for ConfigureThrottle {
     fn default() -> Self {
-        Self::default_60fps()
+        Self::unthrottled()
     }
 }
 
@@ -1311,7 +1313,7 @@ mod monitor_tests {
 
     #[test]
     fn test_configure_throttle_initial_should_send() {
-        let throttle = ConfigureThrottle::default_60fps();
+        let throttle = ConfigureThrottle::unthrottled();
         assert_eq!(throttle.intent(), ConfigureIntent::ShouldSend);
     }
 
