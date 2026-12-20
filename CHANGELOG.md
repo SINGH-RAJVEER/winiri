@@ -5,9 +5,15 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.3.8] — 2026-12-21
+
 - You can now tile apps you run as administrator. Turn on **Manage administrator
   windows** in Settings, save and restart Winiri. Windows asks for permission
   to run a separate helper at each start. This requires the default installation.
+
+- Workspace switches slide the actual windows vertically at the monitor's
+  refresh rate. Console windows stay in the layout when switching away and back.
+- Desktop apps launched from the shell stay open when Winiri exits.
 
 ## [0.3.7] — 2026-12-20
 
