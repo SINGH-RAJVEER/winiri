@@ -27,7 +27,9 @@
 //!
 //! The shell runs in a job object that kills it when the job's last handle (winiri's) closes, so
 //! a winiri that crashes or is killed does not leave an orphaned bar behind (the shell's own state
-//! file brings a hidden taskbar back on its next start).
+//! file brings a hidden taskbar back on its next start).  Only the shell itself is in the job:
+//! the apps it starts (start menu, taskbar, tray) leave it silently
+//! (`JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK`), so they keep running when winiri quits.
 
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::{Path, PathBuf};
@@ -43,7 +45,7 @@ use windows::Win32::System::Console::{
 use windows::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
     SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-    JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK,
 };
 use windows::Win32::System::Threading::{
     GetExitCodeProcess, ResumeThread, TerminateProcess, WaitForSingleObject,
@@ -165,31 +167,38 @@ fn has_console() -> bool {
     unsafe { GetConsoleProcessList(&mut ids) > 0 }
 }
 
+/// A job that kills its processes when its last handle closes, and that the processes' own
+/// children are never part of: what the shell starts belongs to the user, not to winiri.
+fn create_job() -> windows::core::Result<HANDLE> {
+    // SAFETY: plain Win32 calls; the limit structure outlives the call that reads it.
+    unsafe {
+        let job = CreateJobObjectW(None, None)?;
+        let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        limits.BasicLimitInformation.LimitFlags =
+            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK;
+        if let Err(e) = SetInformationJobObject(
+            job,
+            JobObjectExtendedLimitInformation,
+            &limits as *const _ as *const std::ffi::c_void,
+            std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+        ) {
+            let _ = windows::Win32::Foundation::CloseHandle(job);
+            return Err(e);
+        }
+        Ok(job)
+    }
+}
+
 /// The job every shell runs in; it is killed when winiri's handle closes (winiri exits).
 fn job() -> Option<HANDLE> {
     static JOB: OnceLock<Option<isize>> = OnceLock::new();
-    let raw = JOB.get_or_init(|| {
-        // SAFETY: plain Win32 calls; the limit structure outlives the call that reads it.
-        unsafe {
-            let job = match CreateJobObjectW(None, None) {
-                Ok(job) => job,
-                Err(e) => {
-                    warn!("winiri-shell: no job object ({e}); it will outlive a crashed winiri");
-                    return None;
-                }
-            };
-            let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
-            limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-            if let Err(e) = SetInformationJobObject(
-                job,
-                JobObjectExtendedLimitInformation,
-                &limits as *const _ as *const std::ffi::c_void,
-                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
-            ) {
-                warn!("winiri-shell: job limits not set ({e})");
-            }
-            // Never closed: winiri's exit closes it, which is what ends the shell after a crash.
-            Some(job.0 as isize)
+    let raw = JOB.get_or_init(|| match create_job() {
+        // Never closed: winiri's exit closes it, which is what ends the shell after a crash.
+        Ok(job) => Some(job.0 as isize),
+        Err(e) => {
+            // Without the limits the shell's apps would die with winiri: better no job at all.
+            warn!("winiri-shell: no job object ({e}); it will outlive a crashed winiri");
+            None
         }
     });
     raw.map(|raw| HANDLE(raw as *mut std::ffi::c_void))
@@ -657,6 +666,78 @@ mod tests {
             Some(on_path)
         );
         assert_eq!(locate_with(Some(beside), |_| false, || None), None);
+    }
+
+    /// An app the shell starts must not be in the shell's job, or winiri quitting kills it.
+    /// A process in the job starts a grandchild that runs for a few seconds; once the direct
+    /// child has exited, the job must have no live process left.
+    #[test]
+    fn what_the_shell_starts_is_not_in_its_job() {
+        use windows::Win32::System::JobObjects::{
+            JobObjectBasicAccountingInformation, QueryInformationJobObject,
+            JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
+        };
+        use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
+
+        let mut system = [0u16; 260];
+        // SAFETY: the buffer is valid for its length.
+        let len = unsafe { GetSystemDirectoryW(Some(&mut system)) } as usize;
+        let system = PathBuf::from(String::from_utf16_lossy(&system[..len]));
+        let cmd = system.join("cmd.exe");
+        let ping = system.join("ping.exe");
+        let argv = [
+            cmd.display().to_string(),
+            "/d".into(),
+            "/c".into(),
+            "start".into(),
+            String::new(),
+            "/b".into(),
+            ping.display().to_string(),
+            "-n".into(),
+            "4".into(),
+            "127.0.0.1".into(),
+        ];
+
+        let job = create_job().expect("job object");
+        let pi = crate::hooks::spawner::spawn_owned(
+            &cmd,
+            &argv,
+            CREATE_SUSPENDED | CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP,
+        )
+        .expect("start cmd.exe");
+        // SAFETY: CreateProcessW handed these handles to us; each is owned exactly once here.
+        let (process, thread) = unsafe {
+            (
+                OwnedHandle::from_raw_handle(pi.hProcess.0),
+                OwnedHandle::from_raw_handle(pi.hThread.0),
+            )
+        };
+        // SAFETY: the handles are open; the process is suspended until it is in the job.
+        unsafe {
+            AssignProcessToJobObject(job, HANDLE(process.as_raw_handle())).expect("assign");
+            assert_ne!(ResumeThread(HANDLE(thread.as_raw_handle())), u32::MAX);
+            assert_eq!(
+                WaitForSingleObject(HANDLE(process.as_raw_handle()), 10_000),
+                WAIT_OBJECT_0,
+                "cmd.exe exits once ping is started"
+            );
+        }
+
+        let mut accounting = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
+        // SAFETY: the structure is valid for its size; the job handle is open.
+        unsafe {
+            QueryInformationJobObject(
+                job,
+                JobObjectBasicAccountingInformation,
+                &mut accounting as *mut _ as *mut std::ffi::c_void,
+                std::mem::size_of::<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION>() as u32,
+                None,
+            )
+            .expect("job accounting");
+            let _ = windows::Win32::Foundation::CloseHandle(job);
+        }
+        assert_eq!(accounting.TotalProcesses, 1, "only cmd.exe was in the job");
+        assert_eq!(accounting.ActiveProcesses, 0, "ping left the job");
     }
 
     /// The supervisor with nothing to run: turning the shell off when it is off, and shutting
